@@ -48,6 +48,7 @@ public partial class BrowsePane : UserControl
     public event Action<string>? OrganizeRequested;
     public event Action<IReadOnlyList<string>>? Removed;
     public event Action<string>? OpenInNewTabRequested;
+    public event Action<string>? InspectLocksRequested;
 
     public BrowsePane()
     {
@@ -115,6 +116,7 @@ public partial class BrowsePane : UserControl
         view.OrganizeRequested += f => OrganizeRequested?.Invoke(f);
         view.Removed += paths => Removed?.Invoke(paths);
         view.OpenInNewTabRequested += path => OpenInNewTabRequested?.Invoke(path);
+        view.InspectLocksRequested += path => InspectLocksRequested?.Invoke(path);
         view.FolderChanged += _ =>
         {
             RebuildTabStrip();

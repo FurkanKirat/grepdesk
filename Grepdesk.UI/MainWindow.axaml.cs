@@ -1243,6 +1243,12 @@ public partial class MainWindow : Window
         BrowsePage.ViewRequested += item => ViewFile(item, null);
         BrowsePage.SelectionFollowed += item => FollowInViewer(item, null);
         BrowsePage.OrganizeRequested += async folder => await OpenOrganizeAsync(folder);
+        BrowsePage.InspectLocksRequested += async path =>
+        {
+            if (!Settings.DeveloperMode) return;
+            FeatureNav.SelectedIndex = PageDeveloper;
+            await DeveloperPage.InspectFileLocksAsync(path);
+        };
         BrowsePage.CurrentFolderChanged += OnBrowseFolderChanged;
         BrowsePage.SearchRequested += async (folder, query) =>
         {

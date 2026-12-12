@@ -7,6 +7,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
+using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Grepdesk.Core;
@@ -26,12 +27,19 @@ public partial class DeveloperView : UserControl
 
     private readonly ObservableCollection<RepoRow> _visibleRepos = [];
     private readonly List<RepoRow> _allRepos = [];
+    private readonly ObservableCollection<PortRow> _visiblePorts = [];
+    private readonly List<PortRow> _allPorts = [];
+    private readonly ObservableCollection<LockRow> _lockRows = [];
+    private readonly IDevSystemInspector _inspector = PlatformShellFactory.CreateDevSystemInspector();
     private CancellationTokenSource _scanCts = new();
     private CancellationTokenSource _enrichCts = new();
+    private CancellationTokenSource _portsCts = new();
+    private CancellationTokenSource _locksCts = new();
 
     private List<string>? _roots;
     private bool _hasScanned;
     private bool _isScanning;
+    private bool _portsLoaded;
     private bool _updatingControls;
     private string? _gitExePath;
     private Func<string>? _statusMessage;
@@ -64,6 +72,20 @@ public partial class DeveloperView : UserControl
         RepoSortBox.SelectionChanged += (_, _) => { if (!_updatingControls) ApplyFilterAndSort(); };
 
         RepositoriesTabButton.Click += (_, _) => ShowRepositoriesTab();
+        PortsLocksTabButton.Click += (_, _) => _ = ShowPortsLocksTabAsync();
+
+        PortsList.ItemsSource = _visiblePorts;
+        PortsList.AddHandler(Button.ClickEvent, OnPortActionButtonClick, RoutingStrategies.Bubble);
+        PortSearchBox.TextChanged += (_, _) => ApplyPortFilter();
+        PortProtocolBox.SelectionChanged += (_, _) => { if (!_updatingControls) ApplyPortFilter(); };
+        RefreshPortsButton.Click += async (_, _) => await LoadPortsAsync();
+
+        LocksList.ItemsSource = _lockRows;
+        LocksList.AddHandler(Button.ClickEvent, OnLockActionButtonClick, RoutingStrategies.Bubble);
+        ChooseLockFileButton.Click += async (_, _) => await ChooseLockFileAsync();
+        ChooseLockFolderButton.Click += async (_, _) => await ChooseLockFolderAsync();
+        CheckLocksButton.Click += async (_, _) => await CheckLocksAsync();
+        LockPathBox.KeyDown += async (_, e) => { if (e.Key == Key.Enter) await CheckLocksAsync(); };
 
         if (Settings.DeveloperRepoRoots.Count > 0)
             _roots = Settings.DeveloperRepoRoots.Where(Directory.Exists).ToList();
@@ -96,11 +118,34 @@ public partial class DeveloperView : UserControl
 
     public void FocusSearch()
     {
+        if (PortsLocksPanel.IsVisible)
+        {
+            PortSearchBox.Focus();
+            PortSearchBox.SelectAll();
+            return;
+        }
         RepoSearchBox.Focus();
         RepoSearchBox.SelectAll();
     }
 
-    public async Task ReloadAsync() => await ScanAsync();
+    public async Task ReloadAsync()
+    {
+        if (PortsLocksPanel.IsVisible)
+        {
+            await LoadPortsAsync();
+            if (!string.IsNullOrWhiteSpace(LockPathBox.Text))
+                await CheckLocksAsync();
+            return;
+        }
+        await ScanAsync();
+    }
+
+    public async Task InspectFileLocksAsync(string path)
+    {
+        await ShowPortsLocksTabAsync();
+        LockPathBox.Text = path;
+        await CheckLocksAsync();
+    }
 
     public void ApplyLanguage()
     {
@@ -110,6 +155,7 @@ public partial class DeveloperView : UserControl
             TitleText.Text = Loc.Get("DevTab");
             SubtitleText.Text = Loc.Get("DevSubtitle");
             RepositoriesTabButton.Content = Loc.Get("DevRepositoriesTab");
+            PortsLocksTabButton.Content = Loc.Get("DevPortsLocksTab");
             ScopeLabel.Text = Loc.Get("ScopeLabel");
             UseCurrentFolderButton.Content = Loc.Get("UseCurrentFolder");
             ChooseFolderButton.Content = Loc.Get("ChooseFolder");
@@ -144,6 +190,32 @@ public partial class DeveloperView : UserControl
             foreach (var row in _allRepos)
                 row.RefreshLabels();
 
+            PortsSectionTitle.Text = Loc.Get("DevPortsSectionTitle");
+            LocksSectionTitle.Text = Loc.Get("DevLocksSectionTitle");
+            PortSearchBox.Watermark = Loc.Get("DevPortSearchWatermark");
+            RefreshPortsButton.Content = Loc.Get("DevRefresh");
+            LockPathBox.Watermark = Loc.Get("DevLockPathWatermark");
+            ChooseLockFileButton.Content = Loc.Get("DevChooseFile");
+            ChooseLockFolderButton.Content = Loc.Get("ChooseFolder");
+            CheckLocksButton.Content = Loc.Get("DevCheckLocks");
+            LocksHintText.Text = _inspector.SupportsFileLocks
+                ? Loc.Get("DevLocksHint")
+                : Loc.Get("DevLocksUnsupported");
+
+            var protoIndex = Math.Max(0, PortProtocolBox.SelectedIndex);
+            PortProtocolBox.ItemsSource = new[]
+            {
+                Loc.Get("DevFilterAll"),
+                "TCP",
+                "UDP",
+            };
+            PortProtocolBox.SelectedIndex = protoIndex;
+
+            foreach (var row in _allPorts)
+                row.RefreshLabels();
+            foreach (var row in _lockRows)
+                row.RefreshLabels();
+
             if (_statusMessage is not null)
                 StatusText.Text = _statusMessage();
         }
@@ -156,8 +228,20 @@ public partial class DeveloperView : UserControl
     private void ShowRepositoriesTab()
     {
         RepositoriesPanel.IsVisible = true;
+        PortsLocksPanel.IsVisible = false;
         RepositoriesTabButton.Classes.Set("active", true);
         PortsLocksTabButton.Classes.Set("active", false);
+    }
+
+    private async Task ShowPortsLocksTabAsync()
+    {
+        RepositoriesPanel.IsVisible = false;
+        PortsLocksPanel.IsVisible = true;
+        RepositoriesTabButton.Classes.Set("active", false);
+        PortsLocksTabButton.Classes.Set("active", true);
+
+        if (!_portsLoaded)
+            await LoadPortsAsync();
     }
 
     private void SetStatus(Func<string> message)
@@ -625,6 +709,222 @@ public partial class DeveloperView : UserControl
         }
     }
 
+    // =====================================================================
+    // Ports & File Locks
+    // =====================================================================
+
+    private async Task LoadPortsAsync()
+    {
+        if (!_inspector.SupportsListeningPorts)
+        {
+            SetStatus(() => Loc.Get("DevPortsUnsupported"));
+            return;
+        }
+
+        _portsCts.Cancel();
+        _portsCts = new CancellationTokenSource();
+        var ct = _portsCts.Token;
+
+        RefreshPortsButton.IsEnabled = false;
+        SetStatus(() => Loc.Get("DevPortsLoading"));
+
+        try
+        {
+            var ports = await Task.Run(() => _inspector.GetListeningPorts(ct), ct);
+            if (ct.IsCancellationRequested) return;
+
+            _portsLoaded = true;
+            _allPorts.Clear();
+            foreach (var p in ports)
+                _allPorts.Add(new PortRow(p));
+
+            ApplyPortFilter();
+            SetStatus(() => Loc.Get("DevPortsCount", _allPorts.Count));
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            ErrorLog.Write(ex, "DeveloperView.LoadPortsAsync");
+            SetStatus(() => Loc.Get("DevPortsFailed", ex.Message));
+        }
+        finally
+        {
+            RefreshPortsButton.IsEnabled = true;
+        }
+    }
+
+    private void ApplyPortFilter()
+    {
+        var query = PortSearchBox.Text?.Trim() ?? "";
+        var protoFilter = PortProtocolBox.SelectedIndex; // 0=All, 1=TCP, 2=UDP
+
+        IEnumerable<PortRow> items = _allPorts;
+        if (protoFilter == 1)
+            items = items.Where(p => p.Protocol == "TCP");
+        else if (protoFilter == 2)
+            items = items.Where(p => p.Protocol == "UDP");
+
+        if (!string.IsNullOrEmpty(query))
+        {
+            items = items.Where(p =>
+                p.PortText.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                p.ProcessName.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                p.PidText.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                p.DetailText.Contains(query, StringComparison.OrdinalIgnoreCase));
+        }
+
+        _visiblePorts.Clear();
+        foreach (var item in items)
+            _visiblePorts.Add(item);
+    }
+
+    private async void OnPortActionButtonClick(object? sender, RoutedEventArgs e)
+    {
+        if (e.Source is not Button { Tag: string action } btn) return;
+        if (btn.DataContext is not PortRow row) return;
+        e.Handled = true;
+
+        switch (action)
+        {
+            case "openurl":
+                ReportShell(Shell?.OpenPath($"http://localhost:{row.Info.Port}"), "FileOpenFailed");
+                break;
+            case "reveal" when row.Info.ExecutablePath is not null:
+                ReportShell(Shell?.ShowInFileManager(row.Info.ExecutablePath), "ShowInFolderFailed");
+                break;
+            case "kill":
+                if (await ConfirmAndKillProcessAsync(row.Info.Pid, row.ProcessName))
+                    await LoadPortsAsync();
+                break;
+        }
+    }
+
+    private async Task ChooseLockFileAsync()
+    {
+        var provider = TopLevel.GetTopLevel(this)?.StorageProvider;
+        if (provider is null) return;
+
+        var files = await provider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = Loc.Get("DevChooseFileDialogTitle"),
+            AllowMultiple = false
+        });
+        if (files.Count == 0 || files[0].TryGetLocalPath() is not { } path) return;
+
+        LockPathBox.Text = path;
+        await CheckLocksAsync();
+    }
+
+    private async Task ChooseLockFolderAsync()
+    {
+        var provider = TopLevel.GetTopLevel(this)?.StorageProvider;
+        if (provider is null) return;
+
+        var folders = await FolderPickerHelper.PickFoldersAsync(
+            provider,
+            Loc.Get("ChooseFolderDialogTitle"),
+            allowMultiple: false,
+            preferredStart: LockPathBox.Text,
+            currentBrowseFolder: CurrentBrowseFolderProvider?.Invoke());
+        if (folders.Count == 0) return;
+
+        LockPathBox.Text = folders[0];
+        await CheckLocksAsync();
+    }
+
+    private async Task CheckLocksAsync()
+    {
+        var path = LockPathBox.Text?.Trim();
+        if (string.IsNullOrEmpty(path))
+            return;
+
+        if (!_inspector.SupportsFileLocks)
+        {
+            SetStatus(() => Loc.Get("DevLocksUnsupported"));
+            return;
+        }
+
+        if (!File.Exists(path) && !Directory.Exists(path))
+        {
+            _lockRows.Clear();
+            SetStatus(() => Loc.Get("DevLocksPathMissing"));
+            return;
+        }
+
+        _locksCts.Cancel();
+        _locksCts = new CancellationTokenSource();
+        var ct = _locksCts.Token;
+
+        CheckLocksButton.IsEnabled = false;
+        _lockRows.Clear();
+        SetStatus(() => Loc.Get("DevLocksChecking"));
+
+        try
+        {
+            var procs = await Task.Run(() => _inspector.FindLockingProcesses(path, ct), ct);
+            if (ct.IsCancellationRequested) return;
+
+            foreach (var proc in procs)
+                _lockRows.Add(new LockRow(proc));
+
+            SetStatus(() => _lockRows.Count == 0
+                ? Loc.Get("DevLocksNone")
+                : Loc.Get("DevLocksFound", _lockRows.Count));
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            ErrorLog.Write(ex, "DeveloperView.CheckLocksAsync");
+            SetStatus(() => Loc.Get("DevLocksFailed", ex.Message));
+        }
+        finally
+        {
+            CheckLocksButton.IsEnabled = true;
+        }
+    }
+
+    private async void OnLockActionButtonClick(object? sender, RoutedEventArgs e)
+    {
+        if (e.Source is not Button { Tag: string action } btn) return;
+        if (btn.DataContext is not LockRow row) return;
+        e.Handled = true;
+
+        switch (action)
+        {
+            case "reveal" when row.Info.ExecutablePath is not null:
+                ReportShell(Shell?.ShowInFileManager(row.Info.ExecutablePath), "ShowInFolderFailed");
+                break;
+            case "kill":
+                if (await ConfirmAndKillProcessAsync(row.Info.Pid, row.ProcessName))
+                    await CheckLocksAsync();
+                break;
+        }
+    }
+
+    private async Task<bool> ConfirmAndKillProcessAsync(int pid, string processName)
+    {
+        if (TopLevel.GetTopLevel(this) is not Window owner) return false;
+
+        var confirmed = await ConfirmDialog.ShowAsync(
+            owner,
+            Loc.Get("DevKillConfirmTitle"),
+            Loc.Get("DevKillConfirmMessage", processName, pid),
+            Loc.Get("DevKillConfirmDetail"),
+            Loc.Get("DevKillConfirmButton"),
+            Loc.Get("JobCancel"));
+        if (!confirmed) return false;
+
+        var res = _inspector.KillProcess(pid);
+        if (!res.IsSuccess)
+        {
+            ReportShell(res, "DevKillFailed", processName);
+            return false;
+        }
+
+        SetStatus(() => Loc.Get("DevKillDone", processName, pid));
+        return true;
+    }
+
     private void ReportShell(ShellActionResult? result, string key, params object[] args)
     {
         if (result is not { IsSuccess: false } failed) return;
@@ -754,4 +1054,48 @@ public sealed class RepoRow : INotifyPropertyChanged
         ProjectKind.Cpp => "C++",
         _ => kind.ToString(),
     };
+}
+
+public sealed class PortRow : INotifyPropertyChanged
+{
+    public ListeningPortInfo Info { get; }
+
+    public PortRow(ListeningPortInfo info) => Info = info;
+
+    public string PortText => $":{Info.Port}";
+    public string Protocol => Info.Protocol;
+    public string ProcessName => Info.ProcessName;
+    public string PidText => $"PID {Info.Pid}";
+    public string DetailText => Info.ExecutablePath is not null
+        ? $"{Info.LocalAddress} · {Info.ExecutablePath}"
+        : Info.LocalAddress;
+    public bool IsTcp => Info.Protocol == "TCP";
+    public bool HasExe => !string.IsNullOrWhiteSpace(Info.ExecutablePath);
+    public bool CanKill => Info.Pid > 4 && Info.Pid != Environment.ProcessId;
+
+    public string OpenUrlLabel => LocalizationService.Instance.Get("DevPortOpenUrl");
+    public string RevealLabel => LocalizationService.Instance.Get("DevRevealExe");
+    public string KillLabel => LocalizationService.Instance.Get("DevKillProcess");
+
+    public void RefreshLabels() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(null));
+    public event PropertyChangedEventHandler? PropertyChanged;
+}
+
+public sealed class LockRow : INotifyPropertyChanged
+{
+    public FileLockProcess Info { get; }
+
+    public LockRow(FileLockProcess info) => Info = info;
+
+    public string ProcessName => Info.ProcessName;
+    public string PidText => $"PID {Info.Pid}";
+    public string DetailText => Info.ExecutablePath ?? Info.AppDescription ?? "";
+    public bool HasExe => !string.IsNullOrWhiteSpace(Info.ExecutablePath);
+    public bool CanKill => Info.Pid > 4 && Info.Pid != Environment.ProcessId;
+
+    public string RevealLabel => LocalizationService.Instance.Get("DevRevealExe");
+    public string KillLabel => LocalizationService.Instance.Get("DevKillProcess");
+
+    public void RefreshLabels() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(null));
+    public event PropertyChangedEventHandler? PropertyChanged;
 }

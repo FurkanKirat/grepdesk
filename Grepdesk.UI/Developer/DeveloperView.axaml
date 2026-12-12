@@ -48,7 +48,7 @@
         <DockPanel DockPanel.Dock="Top" Margin="0,0,0,12">
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="16,0,0,0">
                 <Button x:Name="RepositoriesTabButton" Classes="devTab active"/>
-                <Button x:Name="PortsLocksTabButton" Classes="devTab" IsVisible="False"/>
+                <Button x:Name="PortsLocksTabButton" Classes="devTab"/>
             </StackPanel>
             <StackPanel Spacing="2">
                 <TextBlock x:Name="TitleText" Classes="pageTitle"/>
@@ -137,5 +137,81 @@
                 </ListBox.ItemTemplate>
             </ListBox>
         </DockPanel>
+
+        <!-- ==================== TAB 2: PORTS & LOCKS ==================== -->
+        <Grid x:Name="PortsLocksPanel" IsVisible="False" ColumnDefinitions="1.15*,12,0.85*">
+            <!-- Left: Listening Ports -->
+            <DockPanel Grid.Column="0">
+                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <ComboBox x:Name="PortProtocolBox" MinWidth="85" FontSize="12"/>
+                        <Button x:Name="RefreshPortsButton"/>
+                    </StackPanel>
+                    <TextBlock x:Name="PortsSectionTitle" Classes="sectionTitle" VerticalAlignment="Center"/>
+                </DockPanel>
+                <TextBox x:Name="PortSearchBox" Classes="search" DockPanel.Dock="Top" FontSize="13" Padding="10,6" Margin="0,0,0,8"/>
+                <ListBox x:Name="PortsList" Classes="suggestions">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate x:DataType="dev:PortRow">
+                            <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
+                                <StackPanel Grid.Row="0" Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                    <Border Background="#1f2b45" BorderBrush="#89b4fa" BorderThickness="1" CornerRadius="4" Padding="6,1">
+                                        <TextBlock Text="{Binding PortText}" Foreground="#89b4fa" FontSize="12" FontWeight="SemiBold"/>
+                                    </Border>
+                                    <Border Background="#252536" BorderBrush="#45475a" BorderThickness="1" CornerRadius="4" Padding="5,1">
+                                        <TextBlock Text="{Binding Protocol}" Foreground="#a6adc8" FontSize="10" VerticalAlignment="Center"/>
+                                    </Border>
+                                    <TextBlock Text="{Binding ProcessName}" Foreground="#cdd6f4" FontSize="13" FontWeight="Medium" VerticalAlignment="Center"/>
+                                    <TextBlock Text="{Binding PidText}" Foreground="#7f849c" FontSize="11" VerticalAlignment="Center"/>
+                                </StackPanel>
+                                <TextBlock Grid.Row="1" Grid.Column="0" Text="{Binding DetailText}" Foreground="#6c7086" FontSize="11"
+                                           Margin="0,4,0,0" TextTrimming="CharacterEllipsis"/>
+                                <StackPanel Grid.Row="0" Grid.RowSpan="2" Grid.Column="1" Orientation="Horizontal" Spacing="5"
+                                            VerticalAlignment="Center" Margin="10,0,0,0">
+                                    <Button Classes="inlineAction" Content="{Binding OpenUrlLabel}" Tag="openurl" IsVisible="{Binding IsTcp}"/>
+                                    <Button Classes="inlineAction" Content="{Binding RevealLabel}" Tag="reveal" IsVisible="{Binding HasExe}"/>
+                                    <Button Classes="inlineWarn" Content="{Binding KillLabel}" Tag="kill" IsVisible="{Binding CanKill}"/>
+                                </StackPanel>
+                            </Grid>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </DockPanel>
+
+            <!-- Right: File Lock Inspector -->
+            <DockPanel Grid.Column="2">
+                <TextBlock x:Name="LocksSectionTitle" Classes="sectionTitle" DockPanel.Dock="Top" Margin="0,0,0,8"/>
+                <Border DockPanel.Dock="Top" Classes="card" Margin="0,0,0,8">
+                    <StackPanel Spacing="8">
+                        <TextBox x:Name="LockPathBox" Classes="search" FontSize="12" Padding="8,6"/>
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button x:Name="ChooseLockFileButton"/>
+                            <Button x:Name="ChooseLockFolderButton"/>
+                            <Button x:Name="CheckLocksButton"/>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+                <TextBlock x:Name="LocksHintText" DockPanel.Dock="Top" Classes="hint" Margin="2,0,0,8"/>
+                <ListBox x:Name="LocksList" Classes="suggestions">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate x:DataType="dev:LockRow">
+                            <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
+                                <StackPanel Grid.Row="0" Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding ProcessName}" Foreground="#cdd6f4" FontSize="13" FontWeight="SemiBold"/>
+                                    <TextBlock Text="{Binding PidText}" Foreground="#7f849c" FontSize="11" VerticalAlignment="Center"/>
+                                </StackPanel>
+                                <TextBlock Grid.Row="1" Grid.Column="0" Text="{Binding DetailText}" Foreground="#6c7086" FontSize="11"
+                                           Margin="0,4,0,0" TextTrimming="CharacterEllipsis"/>
+                                <StackPanel Grid.Row="0" Grid.RowSpan="2" Grid.Column="1" Orientation="Horizontal" Spacing="5"
+                                            VerticalAlignment="Center" Margin="10,0,0,0">
+                                    <Button Classes="inlineAction" Content="{Binding RevealLabel}" Tag="reveal" IsVisible="{Binding HasExe}"/>
+                                    <Button Classes="inlineWarn" Content="{Binding KillLabel}" Tag="kill" IsVisible="{Binding CanKill}"/>
+                                </StackPanel>
+                            </Grid>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </DockPanel>
+        </Grid>
     </DockPanel>
 </UserControl>

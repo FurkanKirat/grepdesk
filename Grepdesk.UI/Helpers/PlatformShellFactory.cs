@@ -1,5 +1,6 @@
 using System;
 using Grepdesk.Core;
+using Grepdesk.Core.Developer;
 using Grepdesk.Core.Ocr;
 using Grepdesk.Core.Preview;
 using Grepdesk.Core.SystemInfo;
@@ -117,5 +118,16 @@ public static class PlatformShellFactory
         new MacSystemInfoProvider();
 #else
         new BasicSystemInfoProvider();
+#endif
+
+    public static IDevSystemInspector CreateDevSystemInspector() =>
+#if PLATFORM_WINDOWS
+        new WindowsDevSystemInspector();
+#elif PLATFORM_LINUX
+        new LinuxDevSystemInspector();
+#elif PLATFORM_MACOS
+        new MacDevSystemInspector();
+#else
+        throw new PlatformNotSupportedException("Unsupported operating system.");
 #endif
 }

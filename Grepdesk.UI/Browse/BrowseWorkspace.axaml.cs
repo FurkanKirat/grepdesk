@@ -48,6 +48,7 @@ public partial class BrowseWorkspace : UserControl
     public event Action<string, string>? SearchRequested;
     public event Action<string>? OrganizeRequested;
     public event Action<IReadOnlyList<string>>? Removed;
+    public event Action<string>? InspectLocksRequested;
 
     public BrowseWorkspace()
     {
@@ -82,6 +83,7 @@ public partial class BrowseWorkspace : UserControl
         pane.OrganizeRequested += f => OrganizeRequested?.Invoke(f);
         pane.Removed += paths => Removed?.Invoke(paths);
         pane.OpenInNewTabRequested += path => _ = pane.AddTabAsync(path, select: true);
+        pane.InspectLocksRequested += path => InspectLocksRequested?.Invoke(path);
     }
 
     private void SetActivePane(BrowsePane pane)

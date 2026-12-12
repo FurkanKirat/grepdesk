@@ -84,6 +84,8 @@ public partial class BrowseView : UserControl
     public event Action<string>? FolderChanged;
     /// <summary>User asked to open a folder in a new tab.</summary>
     public event Action<string>? OpenInNewTabRequested;
+    /// <summary>User asked who is locking a file or folder (Developer Mode).</summary>
+    public event Action<string>? InspectLocksRequested;
 
     public BrowseView()
     {
@@ -1573,6 +1575,8 @@ public partial class BrowseView : UserControl
             }
             if (single.IsDirectory)
                 menu.Add(Item("ContextMenuOrganize", () => OrganizeRequested?.Invoke(single.FullPath)));
+            if (Settings.DeveloperMode)
+                menu.Add(Item("BrowseWhoIsLocking", () => InspectLocksRequested?.Invoke(single.FullPath)));
             menu.Add(Item("BrowseShowInExplorer", () => Report(Shell?.ShowInFileManager(single.FullPath), "ShowInFolderFailed")));
         }
         if (single is not null && Shell?.SupportsNativeDialogs == true)
