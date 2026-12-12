@@ -12,9 +12,23 @@ public enum ProjectKind
     Cpp,
     Php,
     Ruby,
+    Flutter,
+    Unity,
+    Godot,
+    Unreal,
 }
 
 public sealed record ArtifactFolder(string Path, string Name, long SizeBytes);
+
+public sealed record LocalProjectInfo(
+    string RootPath,
+    string Name,
+    string MarkerSummary,
+    DateTime LastActivityUtc,
+    IReadOnlyList<ProjectKind> ProjectKinds,
+    long TotalSizeBytes = -1,
+    long ArtifactSizeBytes = 0,
+    IReadOnlyList<ArtifactFolder>? Artifacts = null);
 
 public sealed record GitStatusSummary(
     int ModifiedCount,

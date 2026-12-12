@@ -32,6 +32,9 @@ internal sealed class AppSettings
     /// <summary>Saved root folders for the Developer → Repositories scanner.</summary>
     public List<string> DeveloperRepoRoots { get; set; } = [];
 
+    /// <summary>Saved root folders for the Developer → Local Projects scanner.</summary>
+    public List<string> DeveloperLocalProjectRoots { get; set; } = [];
+
     /// <summary>The folder browser lists hidden and system files too.</summary>
     public bool ShowHiddenFiles { get; set; }
 

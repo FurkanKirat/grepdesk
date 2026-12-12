@@ -48,6 +48,7 @@
         <DockPanel DockPanel.Dock="Top" Margin="0,0,0,12">
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="16,0,0,0">
                 <Button x:Name="RepositoriesTabButton" Classes="devTab active"/>
+                <Button x:Name="LocalProjectsTabButton" Classes="devTab"/>
                 <Button x:Name="PortsLocksTabButton" Classes="devTab"/>
             </StackPanel>
             <StackPanel Spacing="2">
@@ -138,7 +139,86 @@
             </ListBox>
         </DockPanel>
 
-        <!-- ==================== TAB 2: PORTS & LOCKS ==================== -->
+        <!-- ==================== TAB 2: LOCAL PROJECTS (NON-GIT) ==================== -->
+        <DockPanel x:Name="LocalProjectsPanel" IsVisible="False">
+            <!-- Heuristic caveat banner -->
+            <Border DockPanel.Dock="Top" Classes="notice" Background="#2d261c" BorderBrush="#f9e2af" Margin="0,0,0,10">
+                <TextBlock x:Name="LocalProjectsNoticeText" Foreground="#f9e2af" FontSize="12" TextWrapping="Wrap"/>
+            </Border>
+
+            <!-- Scope card -->
+            <Border DockPanel.Dock="Top" Classes="card" Margin="0,0,0,10">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" Margin="12,0,0,0">
+                        <Button x:Name="LocalUseCurrentFolderButton"/>
+                        <Button x:Name="LocalChooseFolderButton"/>
+                        <Button x:Name="LocalScanAllButton"/>
+                        <Button x:Name="LocalRefreshButton"/>
+                    </StackPanel>
+                    <TextBlock x:Name="LocalScopeLabel" Classes="label" DockPanel.Dock="Left" Margin="0,0,8,0"/>
+                    <TextBlock x:Name="LocalScopeText"
+                               Foreground="#cdd6f4"
+                               FontSize="12"
+                               VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis"/>
+                </DockPanel>
+            </Border>
+
+            <!-- Search + Filters + Sort -->
+            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="12,0,0,0">
+                    <Button x:Name="LocalCleanAllArtifactsButton" Classes="danger" IsVisible="False"/>
+                    <TextBlock x:Name="LocalSortLabel" Classes="label" Margin="4,0,0,0"/>
+                    <ComboBox x:Name="LocalSortBox" MinWidth="165" FontSize="12"/>
+                </StackPanel>
+                <DockPanel>
+                    <ListBox x:Name="LocalFilterChips" DockPanel.Dock="Right" Classes="chips" Margin="10,0,0,0" VerticalAlignment="Center"/>
+                    <TextBox x:Name="LocalSearchBox" Classes="search" FontSize="13" Padding="10,6"/>
+                </DockPanel>
+            </DockPanel>
+
+            <!-- Local Projects List -->
+            <ListBox x:Name="LocalProjectsList" Classes="suggestions">
+                <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="dev:LocalProjectRow">
+                        <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
+                            <StackPanel Grid.Row="0" Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding Name}" Foreground="#cdd6f4" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                <Border Background="#252536" BorderBrush="#45475a" BorderThickness="1" CornerRadius="4" Padding="6,1"
+                                        IsVisible="{Binding HasKinds}">
+                                    <TextBlock Text="{Binding KindsText}" Foreground="#a6adc8" FontSize="10" VerticalAlignment="Center"/>
+                                </Border>
+                                <Border Background="#252536" BorderBrush="#45475a" BorderThickness="1" CornerRadius="4" Padding="6,1"
+                                        IsVisible="{Binding HasMarker}">
+                                    <TextBlock Text="{Binding MarkerSummary}" Foreground="#89b4fa" FontSize="10" VerticalAlignment="Center"/>
+                                </Border>
+                                <Border Background="#232334" BorderBrush="#45475a" BorderThickness="1" CornerRadius="4" Padding="6,1">
+                                    <TextBlock Text="{Binding NoGitLabel}" Foreground="#7f849c" FontSize="10" VerticalAlignment="Center"/>
+                                </Border>
+                            </StackPanel>
+
+                            <StackPanel Grid.Row="1" Grid.Column="0" Orientation="Horizontal" Spacing="10" Margin="0,5,0,0">
+                                <TextBlock Text="{Binding RootPath}" Foreground="#6c7086" FontSize="11" TextTrimming="CharacterEllipsis" MaxWidth="520"/>
+                                <TextBlock Text="{Binding ActivityText}" Foreground="#7f849c" FontSize="11"/>
+                                <TextBlock Text="{Binding SizeText}" Foreground="#a6adc8" FontSize="11" IsVisible="{Binding HasSizeText}"/>
+                                <TextBlock Text="{Binding ArtifactText}" Foreground="#fab387" FontSize="11" FontWeight="Medium" IsVisible="{Binding HasArtifacts}"/>
+                            </StackPanel>
+
+                            <StackPanel Grid.Row="0" Grid.RowSpan="2" Grid.Column="1" Orientation="Horizontal" Spacing="6"
+                                        VerticalAlignment="Center" Margin="12,0,0,0">
+                                <Button Classes="inlineAction" Content="{Binding FilesLabel}" Tag="files"/>
+                                <Button Classes="inlineAction" Content="{Binding TerminalLabel}" Tag="terminal"/>
+                                <Button Classes="inlineAction" Content="{Binding EditorLabel}" Tag="editor" IsVisible="{Binding HasEditor}"/>
+                                <Button Classes="inlineWarn" Content="{Binding CleanLabel}" Tag="clean" IsVisible="{Binding HasArtifacts}"/>
+                                <Button Classes="inlineAction" Content="{Binding CleanZipLabel}" Tag="cleanzip"/>
+                            </StackPanel>
+                        </Grid>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </DockPanel>
+
+        <!-- ==================== TAB 3: PORTS & LOCKS ==================== -->
         <Grid x:Name="PortsLocksPanel" IsVisible="False" ColumnDefinitions="1.15*,12,0.85*">
             <!-- Left: Listening Ports -->
             <DockPanel Grid.Column="0">

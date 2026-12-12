@@ -28,7 +28,7 @@ public static class GitRepoScanner
     private static readonly HashSet<string> CleanZipExcludeDirs = new(StringComparer.OrdinalIgnoreCase)
     {
         ".git", "node_modules", "bin", "obj", "target", ".venv", "__pycache__",
-        ".vs", ".next", ".nuxt", ".gradle"
+        ".vs", ".next", ".nuxt", ".gradle", ".dart_tool", ".godot"
     };
 
     public static IReadOnlyList<GitRepositoryInfo> Scan(
@@ -103,6 +103,10 @@ public static class GitRepoScanner
         var hasPython = kindSet.Contains(ProjectKind.Python);
         var hasJavaOrCpp = kindSet.Contains(ProjectKind.Java) || kindSet.Contains(ProjectKind.Cpp);
         var hasNode = kindSet.Contains(ProjectKind.Node);
+        var hasFlutter = kindSet.Contains(ProjectKind.Flutter);
+        var hasUnity = kindSet.Contains(ProjectKind.Unity);
+        var hasGodot = kindSet.Contains(ProjectKind.Godot);
+        var hasUnreal = kindSet.Contains(ProjectKind.Unreal);
 
         long WalkDir(DirectoryInfo dir, bool insideArtifact)
         {
@@ -160,7 +164,11 @@ public static class GitRepoScanner
                     hasRustOrJava,
                     hasPython,
                     hasJavaOrCpp,
-                    hasNode);
+                    hasNode,
+                    hasFlutter,
+                    hasUnity,
+                    hasGodot,
+                    hasUnreal);
 
                 var subBytes = WalkDir(sub, insideArtifact || isArtifactRoot);
                 dirBytes += subBytes;
@@ -209,7 +217,11 @@ public static class GitRepoScanner
         bool allowRustOrJava,
         bool allowPython,
         bool allowJavaOrCpp,
-        bool allowNode)
+        bool allowNode,
+        bool allowFlutter,
+        bool allowUnity,
+        bool allowGodot,
+        bool allowUnreal)
     {
         if (AlwaysArtifactDirs.Contains(name))
             return true;
@@ -225,10 +237,26 @@ public static class GitRepoScanner
                             name.Equals("venv", StringComparison.OrdinalIgnoreCase)))
             return true;
 
-        if (allowJavaOrCpp && name.Equals("build", StringComparison.OrdinalIgnoreCase))
+        if ((allowJavaOrCpp || allowFlutter) && name.Equals("build", StringComparison.OrdinalIgnoreCase))
             return true;
 
         if (allowNode && name.Equals("dist", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        if (allowFlutter && name.Equals(".dart_tool", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        if (allowUnity && (name.Equals("Library", StringComparison.OrdinalIgnoreCase) ||
+                           name.Equals("Temp", StringComparison.OrdinalIgnoreCase) ||
+                           name.Equals("Obj", StringComparison.OrdinalIgnoreCase)))
+            return true;
+
+        if (allowGodot && name.Equals(".godot", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        if (allowUnreal && (name.Equals("Intermediate", StringComparison.OrdinalIgnoreCase) ||
+                            name.Equals("Binaries", StringComparison.OrdinalIgnoreCase) ||
+                            name.Equals("Saved", StringComparison.OrdinalIgnoreCase)))
             return true;
 
         return false;

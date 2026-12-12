@@ -27,18 +27,25 @@ public partial class DeveloperView : UserControl
 
     private readonly ObservableCollection<RepoRow> _visibleRepos = [];
     private readonly List<RepoRow> _allRepos = [];
+    private readonly ObservableCollection<LocalProjectRow> _visibleLocal = [];
+    private readonly List<LocalProjectRow> _allLocal = [];
     private readonly ObservableCollection<PortRow> _visiblePorts = [];
     private readonly List<PortRow> _allPorts = [];
     private readonly ObservableCollection<LockRow> _lockRows = [];
     private readonly IDevSystemInspector _inspector = PlatformShellFactory.CreateDevSystemInspector();
     private CancellationTokenSource _scanCts = new();
     private CancellationTokenSource _enrichCts = new();
+    private CancellationTokenSource _localScanCts = new();
+    private CancellationTokenSource _localEnrichCts = new();
     private CancellationTokenSource _portsCts = new();
     private CancellationTokenSource _locksCts = new();
 
     private List<string>? _roots;
+    private List<string>? _localRoots;
     private bool _hasScanned;
     private bool _isScanning;
+    private bool _localHasScanned;
+    private bool _localIsScanning;
     private bool _portsLoaded;
     private bool _updatingControls;
     private string? _gitExePath;
@@ -72,7 +79,21 @@ public partial class DeveloperView : UserControl
         RepoSortBox.SelectionChanged += (_, _) => { if (!_updatingControls) ApplyFilterAndSort(); };
 
         RepositoriesTabButton.Click += (_, _) => ShowRepositoriesTab();
+        LocalProjectsTabButton.Click += (_, _) => _ = ShowLocalProjectsTabAsync();
         PortsLocksTabButton.Click += (_, _) => _ = ShowPortsLocksTabAsync();
+
+        LocalProjectsList.ItemsSource = _visibleLocal;
+        LocalProjectsList.AddHandler(Button.ClickEvent, OnLocalActionButtonClick, RoutingStrategies.Bubble);
+        LocalProjectsList.DoubleTapped += OnLocalDoubleTapped;
+        LocalProjectsList.PointerReleased += OnLocalRightClick;
+        LocalUseCurrentFolderButton.Click += async (_, _) => await LocalUseCurrentFolderAsync();
+        LocalChooseFolderButton.Click += async (_, _) => await LocalChooseFoldersAsync();
+        LocalScanAllButton.Click += async (_, _) => await LocalScanEntirePcAsync();
+        LocalRefreshButton.Click += async (_, _) => await ScanLocalProjectsAsync();
+        LocalCleanAllArtifactsButton.Click += async (_, _) => await CleanAllLocalArtifactsAsync();
+        LocalSearchBox.TextChanged += (_, _) => ApplyLocalFilterAndSort();
+        LocalFilterChips.SelectionChanged += (_, _) => { if (!_updatingControls) ApplyLocalFilterAndSort(); };
+        LocalSortBox.SelectionChanged += (_, _) => { if (!_updatingControls) ApplyLocalFilterAndSort(); };
 
         PortsList.ItemsSource = _visiblePorts;
         PortsList.AddHandler(Button.ClickEvent, OnPortActionButtonClick, RoutingStrategies.Bubble);
@@ -89,6 +110,8 @@ public partial class DeveloperView : UserControl
 
         if (Settings.DeveloperRepoRoots.Count > 0)
             _roots = Settings.DeveloperRepoRoots.Where(Directory.Exists).ToList();
+        if (Settings.DeveloperLocalProjectRoots.Count > 0)
+            _localRoots = Settings.DeveloperLocalProjectRoots.Where(Directory.Exists).ToList();
 
         ApplyLanguage();
     }
@@ -118,6 +141,12 @@ public partial class DeveloperView : UserControl
 
     public void FocusSearch()
     {
+        if (LocalProjectsPanel.IsVisible)
+        {
+            LocalSearchBox.Focus();
+            LocalSearchBox.SelectAll();
+            return;
+        }
         if (PortsLocksPanel.IsVisible)
         {
             PortSearchBox.Focus();
@@ -130,6 +159,11 @@ public partial class DeveloperView : UserControl
 
     public async Task ReloadAsync()
     {
+        if (LocalProjectsPanel.IsVisible)
+        {
+            await ScanLocalProjectsAsync();
+            return;
+        }
         if (PortsLocksPanel.IsVisible)
         {
             await LoadPortsAsync();
@@ -155,6 +189,7 @@ public partial class DeveloperView : UserControl
             TitleText.Text = Loc.Get("DevTab");
             SubtitleText.Text = Loc.Get("DevSubtitle");
             RepositoriesTabButton.Content = Loc.Get("DevRepositoriesTab");
+            LocalProjectsTabButton.Content = Loc.Get("DevLocalProjectsTab");
             PortsLocksTabButton.Content = Loc.Get("DevPortsLocksTab");
             ScopeLabel.Text = Loc.Get("ScopeLabel");
             UseCurrentFolderButton.Content = Loc.Get("UseCurrentFolder");
@@ -188,6 +223,40 @@ public partial class DeveloperView : UserControl
             UpdateCleanAllButton();
 
             foreach (var row in _allRepos)
+                row.RefreshLabels();
+
+            // Local Projects tab
+            LocalProjectsNoticeText.Text = Loc.Get("DevLocalProjectsNotice");
+            LocalScopeLabel.Text = Loc.Get("ScopeLabel");
+            LocalUseCurrentFolderButton.Content = Loc.Get("UseCurrentFolder");
+            LocalChooseFolderButton.Content = Loc.Get("ChooseFolder");
+            LocalScanAllButton.Content = Loc.Get("ScanAllPc");
+            LocalRefreshButton.Content = Loc.Get("DevRefresh");
+            LocalSearchBox.Watermark = Loc.Get("DevLocalSearchWatermark");
+            LocalSortLabel.Text = Loc.Get("SortLabel");
+
+            var localChipIdx = Math.Max(0, LocalFilterChips.SelectedIndex);
+            LocalFilterChips.ItemsSource = new[]
+            {
+                Loc.Get("DevFilterAll"),
+                Loc.Get("DevFilterArtifacts"),
+            };
+            LocalFilterChips.SelectedIndex = localChipIdx;
+
+            var localSortIdx = Math.Max(0, LocalSortBox.SelectedIndex);
+            LocalSortBox.ItemsSource = new[]
+            {
+                Loc.Get("DevSortOldest"),
+                Loc.Get("DevSortActivity"),
+                Loc.Get("DevSortName"),
+                Loc.Get("DevSortArtifacts"),
+                Loc.Get("DevSortSize"),
+            };
+            LocalSortBox.SelectedIndex = localSortIdx;
+
+            UpdateLocalScopeText();
+            UpdateLocalCleanAllButton();
+            foreach (var row in _allLocal)
                 row.RefreshLabels();
 
             PortsSectionTitle.Text = Loc.Get("DevPortsSectionTitle");
@@ -228,16 +297,51 @@ public partial class DeveloperView : UserControl
     private void ShowRepositoriesTab()
     {
         RepositoriesPanel.IsVisible = true;
+        LocalProjectsPanel.IsVisible = false;
         PortsLocksPanel.IsVisible = false;
         RepositoriesTabButton.Classes.Set("active", true);
+        LocalProjectsTabButton.Classes.Set("active", false);
         PortsLocksTabButton.Classes.Set("active", false);
+    }
+
+    private async Task ShowLocalProjectsTabAsync()
+    {
+        RepositoriesPanel.IsVisible = false;
+        LocalProjectsPanel.IsVisible = true;
+        PortsLocksPanel.IsVisible = false;
+        RepositoriesTabButton.Classes.Set("active", false);
+        LocalProjectsTabButton.Classes.Set("active", true);
+        PortsLocksTabButton.Classes.Set("active", false);
+
+        if (!_localHasScanned && !_localIsScanning)
+        {
+            if (_localRoots is null or { Count: 0 })
+            {
+                if (_roots is { Count: > 0 })
+                    _localRoots = _roots.ToList();
+                else if (CurrentBrowseFolderProvider?.Invoke() is { } cur && Directory.Exists(cur))
+                    _localRoots = [cur];
+                else
+                {
+                    var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                    if (Directory.Exists(profile))
+                        _localRoots = [profile];
+                }
+                UpdateLocalScopeText();
+            }
+
+            if (_localRoots is { Count: > 0 })
+                await ScanLocalProjectsAsync();
+        }
     }
 
     private async Task ShowPortsLocksTabAsync()
     {
         RepositoriesPanel.IsVisible = false;
+        LocalProjectsPanel.IsVisible = false;
         PortsLocksPanel.IsVisible = true;
         RepositoriesTabButton.Classes.Set("active", false);
+        LocalProjectsTabButton.Classes.Set("active", false);
         PortsLocksTabButton.Classes.Set("active", true);
 
         if (!_portsLoaded)
@@ -710,6 +814,401 @@ public partial class DeveloperView : UserControl
     }
 
     // =====================================================================
+    // Local Projects (Non-Git Heuristic)
+    // =====================================================================
+
+    private void UpdateLocalScopeText()
+    {
+        LocalScopeText.Text = _localRoots is null
+            ? Loc.Get("ScopeEntirePc")
+            : _localRoots.Count == 0
+                ? Loc.Get("NotSelected")
+                : string.Join(";  ", _localRoots);
+    }
+
+    private async Task LocalUseCurrentFolderAsync()
+    {
+        if (CurrentBrowseFolderProvider?.Invoke() is not { } folder || !Directory.Exists(folder))
+            return;
+
+        _localRoots = [folder];
+        Settings.DeveloperLocalProjectRoots = _localRoots.ToList();
+        Settings.Save();
+        UpdateLocalScopeText();
+        await ScanLocalProjectsAsync();
+    }
+
+    private async Task LocalChooseFoldersAsync()
+    {
+        var provider = TopLevel.GetTopLevel(this)?.StorageProvider;
+        if (provider is null) return;
+
+        var paths = await FolderPickerHelper.PickFoldersAsync(
+            provider,
+            Loc.Get("ChooseFolderDialogTitle"),
+            allowMultiple: true,
+            preferredStart: _localRoots?.FirstOrDefault(),
+            currentBrowseFolder: CurrentBrowseFolderProvider?.Invoke());
+
+        if (paths.Count == 0) return;
+
+        _localRoots = paths;
+        Settings.DeveloperLocalProjectRoots = _localRoots.ToList();
+        Settings.Save();
+        UpdateLocalScopeText();
+        await ScanLocalProjectsAsync();
+    }
+
+    private async Task LocalScanEntirePcAsync()
+    {
+        _localRoots = null;
+        Settings.DeveloperLocalProjectRoots = [];
+        Settings.Save();
+        UpdateLocalScopeText();
+        await ScanLocalProjectsAsync();
+    }
+
+    private async Task ScanLocalProjectsAsync()
+    {
+        _localScanCts.Cancel();
+        _localEnrichCts.Cancel();
+        _localScanCts = new CancellationTokenSource();
+        _localEnrichCts = new CancellationTokenSource();
+
+        var scanToken = _localScanCts.Token;
+        var enrichToken = _localEnrichCts.Token;
+
+        _localIsScanning = true;
+        _localHasScanned = true;
+        LocalRefreshButton.IsEnabled = false;
+        _allLocal.Clear();
+        _visibleLocal.Clear();
+        UpdateLocalCleanAllButton();
+
+        SetStatus(() => Loc.Get("DevScanningLocalProjects"));
+
+        try
+        {
+            var scanRoots = _localRoots ?? DriveInfo.GetDrives()
+                .Where(d => d.IsReady)
+                .Select(d => d.RootDirectory.FullName)
+                .ToList();
+
+            var found = await Task.Run(() =>
+            {
+                long lastTick = 0;
+                return LocalProjectScanner.Scan(scanRoots, dir =>
+                {
+                    var now = Environment.TickCount64;
+                    if (now - Volatile.Read(ref lastTick) < 120) return;
+                    Volatile.Write(ref lastTick, now);
+                    Dispatcher.UIThread.Post(() =>
+                    {
+                        if (!scanToken.IsCancellationRequested)
+                            SetStatus(() => Loc.Get("DevScanningPath", dir));
+                    });
+                }, scanToken);
+            }, scanToken);
+
+            if (scanToken.IsCancellationRequested) return;
+
+            var preferredEditor = Editors.FirstOrDefault(e => e.TargetKind == EditorTargetKind.Directory);
+            foreach (var project in found)
+                _allLocal.Add(new LocalProjectRow(project, preferredEditor));
+
+            ApplyLocalFilterAndSort();
+            SetStatus(() => Loc.Get("DevLocalProjectsFound", _allLocal.Count));
+
+            _ = EnrichLocalProjectsAsync(_allLocal.ToList(), enrichToken);
+        }
+        catch (OperationCanceledException)
+        {
+            // Superseded
+        }
+        finally
+        {
+            _localIsScanning = false;
+            LocalRefreshButton.IsEnabled = true;
+        }
+    }
+
+    private async Task EnrichLocalProjectsAsync(List<LocalProjectRow> rows, CancellationToken ct)
+    {
+        using var gate = new SemaphoreSlim(Math.Clamp(Environment.ProcessorCount, 2, 6));
+        var tasks = rows.Select(async row =>
+        {
+            await gate.WaitAsync(ct);
+            try
+            {
+                ct.ThrowIfCancellationRequested();
+                var (totalBytes, artifacts) = await Task.Run(
+                    () => GitRepoScanner.MeasureRepositorySizes(row.Info.RootPath, row.Info.ProjectKinds, ct),
+                    ct);
+                if (ct.IsCancellationRequested) return;
+
+                var artifactBytes = artifacts.Sum(a => a.SizeBytes);
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (ct.IsCancellationRequested) return;
+                    row.UpdateSizes(totalBytes, artifactBytes, artifacts);
+                    UpdateLocalCleanAllButton();
+                    if (LocalFilterChips.SelectedIndex > 0 || LocalSortBox.SelectedIndex >= 3)
+                        ApplyLocalFilterAndSort();
+                });
+            }
+            catch (OperationCanceledException) { }
+            catch { /* keep partial info */ }
+            finally
+            {
+                gate.Release();
+            }
+        });
+
+        try { await Task.WhenAll(tasks); }
+        catch (OperationCanceledException) { }
+    }
+
+    private void ApplyLocalFilterAndSort()
+    {
+        var query = LocalSearchBox.Text?.Trim() ?? "";
+        var filterMode = LocalFilterChips.SelectedIndex; // 0=All, 1=Has Artifacts
+        var sortMode = LocalSortBox.SelectedIndex;     // 0=Oldest, 1=Activity, 2=Name, 3=Artifacts, 4=Size
+
+        IEnumerable<LocalProjectRow> items = _allLocal;
+
+        if (!string.IsNullOrEmpty(query))
+        {
+            items = items.Where(r =>
+                r.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                r.RootPath.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                r.KindsText.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                r.MarkerSummary.Contains(query, StringComparison.OrdinalIgnoreCase));
+        }
+
+        if (filterMode == 1)
+            items = items.Where(r => r.HasArtifacts);
+
+        items = sortMode switch
+        {
+            1 => items.OrderByDescending(r => r.Info.LastActivityUtc).ThenBy(r => r.Name, StringComparer.OrdinalIgnoreCase),
+            2 => items.OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase),
+            3 => items.OrderByDescending(r => r.Info.ArtifactSizeBytes).ThenBy(r => r.Name, StringComparer.OrdinalIgnoreCase),
+            4 => items.OrderByDescending(r => r.Info.TotalSizeBytes).ThenBy(r => r.Name, StringComparer.OrdinalIgnoreCase),
+            _ => items.OrderBy(r => r.Info.LastActivityUtc).ThenBy(r => r.Name, StringComparer.OrdinalIgnoreCase),
+        };
+
+        _visibleLocal.Clear();
+        foreach (var item in items)
+            _visibleLocal.Add(item);
+    }
+
+    private void UpdateLocalCleanAllButton()
+    {
+        var totalArtifacts = _allLocal.Sum(r => r.Info.ArtifactSizeBytes);
+        LocalCleanAllArtifactsButton.IsVisible = totalArtifacts > 0;
+        if (totalArtifacts > 0)
+            LocalCleanAllArtifactsButton.Content = Loc.Get("DevCleanAllArtifacts", Format.Size(totalArtifacts));
+    }
+
+    private async void OnLocalActionButtonClick(object? sender, RoutedEventArgs e)
+    {
+        if (e.Source is not Button { Tag: string action } btn) return;
+        if (btn.DataContext is not LocalProjectRow row) return;
+        e.Handled = true;
+
+        switch (action)
+        {
+            case "files":
+                OpenInFilesRequested?.Invoke(row.RootPath);
+                break;
+            case "terminal":
+                ReportShell(Shell?.OpenInTerminal(row.RootPath), "TerminalOpenFailed");
+                break;
+            case "editor":
+                if (row.Editor is not null)
+                    ReportShell(Shell?.OpenInEditor(row.Editor, row.RootPath), "EditorOpenFailed", row.Editor.Header);
+                break;
+            case "clean":
+                await CleanSingleLocalArtifactsAsync(row);
+                break;
+            case "cleanzip":
+                await CreateCleanZipForPathAsync(row.RootPath, row.Name);
+                break;
+        }
+    }
+
+    private void OnLocalDoubleTapped(object? sender, TappedEventArgs e)
+    {
+        if ((e.Source as Visual)?.FindAncestorOfType<Button>(includeSelf: true) is not null)
+            return;
+        if (LocalProjectsList.SelectedItem is LocalProjectRow row)
+            OpenInFilesRequested?.Invoke(row.RootPath);
+    }
+
+    private void OnLocalRightClick(object? sender, PointerReleasedEventArgs e)
+    {
+        if (e.InitialPressMouseButton != MouseButton.Right) return;
+        var row = (e.Source as Visual)?.FindAncestorOfType<ListBoxItem>(includeSelf: true)?.DataContext as LocalProjectRow
+                  ?? (e.Source as Control)?.DataContext as LocalProjectRow;
+        if (row is null) return;
+
+        LocalProjectsList.SelectedItem = row;
+        var items = new List<Control>();
+
+        var filesItem = new MenuItem { Header = Loc.Get("DevActionFiles") };
+        filesItem.Click += (_, _) => OpenInFilesRequested?.Invoke(row.RootPath);
+        items.Add(filesItem);
+
+        var terminalItem = new MenuItem { Header = Loc.Get("ContextMenuOpenInTerminal") };
+        terminalItem.Click += (_, _) => ReportShell(Shell?.OpenInTerminal(row.RootPath), "TerminalOpenFailed");
+        items.Add(terminalItem);
+
+        if (row.HasEditor)
+        {
+            var editorItem = new MenuItem { Header = row.Editor!.Header };
+            editorItem.Click += (_, _) => ReportShell(Shell?.OpenInEditor(row.Editor, row.RootPath), "EditorOpenFailed", row.Editor.Header);
+            items.Add(editorItem);
+        }
+
+        items.Add(new Separator());
+
+        var cleanZipItem = new MenuItem { Header = Loc.Get("DevActionCleanZip") };
+        cleanZipItem.Click += async (_, _) => await CreateCleanZipForPathAsync(row.RootPath, row.Name);
+        items.Add(cleanZipItem);
+
+        if (row.HasArtifacts)
+        {
+            var cleanItem = new MenuItem { Header = Loc.Get("DevActionCleanArtifacts") };
+            cleanItem.Click += async (_, _) => await CleanSingleLocalArtifactsAsync(row);
+            items.Add(cleanItem);
+        }
+
+        items.Add(new Separator());
+        var copyPathItem = new MenuItem { Header = Loc.Get("ContextMenuCopyPath") };
+        copyPathItem.Click += async (_, _) =>
+        {
+            if (TopLevel.GetTopLevel(this)?.Clipboard is { } cb)
+            {
+                await cb.SetTextAsync(row.RootPath);
+                SetStatus(() => Loc.Get("PathCopied"));
+            }
+        };
+        items.Add(copyPathItem);
+
+        new ContextMenu { ItemsSource = items }.Open(LocalProjectsList);
+    }
+
+    private async Task CleanSingleLocalArtifactsAsync(LocalProjectRow row)
+    {
+        if (row.Info.Artifacts is not { Count: > 0 } artifacts) return;
+        if (TopLevel.GetTopLevel(this) is not Window owner) return;
+
+        var detail = string.Join(", ", artifacts.Select(a => $"{a.Name} ({Format.Size(a.SizeBytes)})"));
+        var confirmed = await ConfirmDialog.ShowAsync(
+            owner,
+            Loc.Get("DevCleanConfirmTitle"),
+            Loc.Get("DevCleanConfirmMessage", row.Name, Format.Size(row.Info.ArtifactSizeBytes)),
+            detail,
+            Loc.Get("DevCleanConfirmButton"),
+            Loc.Get("JobCancel"));
+
+        if (!confirmed) return;
+
+        var (freed, skipped) = await Task.Run(() =>
+        {
+            var bytes = GitRepoScanner.CleanArtifacts(artifacts, CancellationToken.None, out var s);
+            return (bytes, s);
+        });
+
+        var (newTotal, newArtifacts) = await Task.Run(() =>
+            GitRepoScanner.MeasureRepositorySizes(row.RootPath, row.Info.ProjectKinds));
+        row.UpdateSizes(newTotal, newArtifacts.Sum(a => a.SizeBytes), newArtifacts);
+        UpdateLocalCleanAllButton();
+        ApplyLocalFilterAndSort();
+
+        SetStatus(() => skipped > 0
+            ? Loc.Get("DevCleanResultWithSkipped", Format.Size(freed), skipped)
+            : Loc.Get("DevCleanResult", Format.Size(freed)));
+    }
+
+    private async Task CleanAllLocalArtifactsAsync()
+    {
+        var targets = _allLocal.Where(r => r.HasArtifacts && r.Info.Artifacts is { Count: > 0 }).ToList();
+        if (targets.Count == 0) return;
+        if (TopLevel.GetTopLevel(this) is not Window owner) return;
+
+        var totalBytes = targets.Sum(r => r.Info.ArtifactSizeBytes);
+        var confirmed = await ConfirmDialog.ShowAsync(
+            owner,
+            Loc.Get("DevCleanAllConfirmTitle"),
+            Loc.Get("DevCleanAllConfirmMessage", targets.Count, Format.Size(totalBytes)),
+            string.Join(", ", targets.Take(6).Select(r => r.Name)) + (targets.Count > 6 ? "…" : ""),
+            Loc.Get("DevCleanConfirmButton"),
+            Loc.Get("JobCancel"));
+
+        if (!confirmed) return;
+
+        long totalFreed = 0;
+        var totalSkipped = 0;
+        foreach (var row in targets)
+        {
+            var artifacts = row.Info.Artifacts!;
+            var (freed, skipped) = await Task.Run(() =>
+            {
+                var b = GitRepoScanner.CleanArtifacts(artifacts, CancellationToken.None, out var s);
+                return (b, s);
+            });
+            totalFreed += freed;
+            totalSkipped += skipped;
+
+            var (newTotal, newArtifacts) = await Task.Run(() =>
+                GitRepoScanner.MeasureRepositorySizes(row.RootPath, row.Info.ProjectKinds));
+            row.UpdateSizes(newTotal, newArtifacts.Sum(a => a.SizeBytes), newArtifacts);
+        }
+
+        UpdateLocalCleanAllButton();
+        ApplyLocalFilterAndSort();
+
+        SetStatus(() => totalSkipped > 0
+            ? Loc.Get("DevCleanResultWithSkipped", Format.Size(totalFreed), totalSkipped)
+            : Loc.Get("DevCleanResult", Format.Size(totalFreed)));
+    }
+
+    private async Task CreateCleanZipForPathAsync(string rootPath, string name)
+    {
+        var parent = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(rootPath)) ?? rootPath;
+        var baseZip = Path.Combine(parent, $"{name}-clean.zip");
+        var archivePath = File.Exists(baseZip) || Directory.Exists(baseZip)
+            ? ConflictPolicy.NextFreePath(baseZip)
+            : baseZip;
+
+        SetStatus(() => Loc.Get("DevCleanZipRunning", name));
+
+        try
+        {
+            var ctx = new JobContext(new SkipConflicts(), CancellationToken.None);
+            var driveKind = PlatformShellFactory.CreateDriveKindProvider().GetKind(archivePath);
+            var workers = WorkerPolicy.Compression(driveKind);
+
+            await Task.Run(() => ZipCompressor.CompressAsync(
+                [rootPath],
+                archivePath,
+                CompressionLevel.Optimal,
+                ctx,
+                workers,
+                GitRepoScanner.ShouldExcludeFromCleanZip));
+
+            var size = File.Exists(archivePath) ? new FileInfo(archivePath).Length : 0;
+            SetStatus(() => Loc.Get("DevCleanZipDone", Path.GetFileName(archivePath), Format.Size(size)));
+        }
+        catch (Exception ex)
+        {
+            ErrorLog.Write(ex, "DeveloperView.CreateCleanZipForPathAsync");
+            SetStatus(() => Loc.Get("DevCleanZipFailed", ex.Message));
+        }
+    }
+
+    // =====================================================================
     // Ports & File Locks
     // =====================================================================
 
@@ -1048,12 +1547,62 @@ public sealed class RepoRow : INotifyPropertyChanged
     private void OnPropertyChanged([CallerMemberName] string? name = null) =>
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 
-    private static string FormatKind(ProjectKind kind) => kind switch
+    internal static string FormatKind(ProjectKind kind) => kind switch
     {
         ProjectKind.DotNet => ".NET",
         ProjectKind.Cpp => "C++",
         _ => kind.ToString(),
     };
+}
+
+public sealed class LocalProjectRow : INotifyPropertyChanged
+{
+    private LocalProjectInfo _info;
+
+    public AvailableEditor? Editor { get; }
+
+    public LocalProjectRow(LocalProjectInfo info, AvailableEditor? editor)
+    {
+        _info = info;
+        Editor = editor;
+    }
+
+    public LocalProjectInfo Info => _info;
+    public string Name => _info.Name;
+    public string RootPath => _info.RootPath;
+    public string MarkerSummary => _info.MarkerSummary;
+    public bool HasMarker => !string.IsNullOrWhiteSpace(_info.MarkerSummary);
+    public bool HasEditor => Editor is not null;
+    public bool HasKinds => _info.ProjectKinds.Count > 0 && !(_info.ProjectKinds.Count == 1 && _info.ProjectKinds[0] == ProjectKind.Unknown);
+    public string KindsText => string.Join(" · ", _info.ProjectKinds.Where(k => k != ProjectKind.Unknown).Select(RepoRow.FormatKind));
+    public string ActivityText => _info.LastActivityUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
+    public bool HasSizeText => _info.TotalSizeBytes >= 0;
+    public string SizeText => _info.TotalSizeBytes >= 0 ? Format.Size(_info.TotalSizeBytes) : "";
+    public bool HasArtifacts => _info.ArtifactSizeBytes > 0;
+    public string ArtifactText => HasArtifacts
+        ? LocalizationService.Instance.Get("DevArtifactsLabel", Format.Size(_info.ArtifactSizeBytes))
+        : "";
+    public string NoGitLabel => LocalizationService.Instance.Get("DevNoGitBadge");
+
+    public string FilesLabel => LocalizationService.Instance.Get("DevActionFiles");
+    public string TerminalLabel => LocalizationService.Instance.Get("DevActionTerminal");
+    public string EditorLabel => Editor is not null ? LocalizationService.Instance.Get("DevActionEditor") : "";
+    public string CleanLabel => LocalizationService.Instance.Get("DevActionClean");
+    public string CleanZipLabel => LocalizationService.Instance.Get("DevActionCleanZipShort");
+
+    public void UpdateSizes(long totalBytes, long artifactBytes, IReadOnlyList<ArtifactFolder> artifacts)
+    {
+        _info = _info with
+        {
+            TotalSizeBytes = totalBytes,
+            ArtifactSizeBytes = artifactBytes,
+            Artifacts = artifacts
+        };
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(null));
+    }
+
+    public void RefreshLabels() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(null));
+    public event PropertyChangedEventHandler? PropertyChanged;
 }
 
 public sealed class PortRow : INotifyPropertyChanged

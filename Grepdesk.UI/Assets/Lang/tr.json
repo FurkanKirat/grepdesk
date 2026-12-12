@@ -985,5 +985,13 @@
   "BrowseCompareFolders": "Klasörleri Karşılaştır",
   "BrowseSelectForCompare": "Karşılaştırma İçin Seç",
   "BrowseSelectedForCompare": "\"{0}\" karşılaştırma için seçildi",
-  "BrowseCompareWithSelected": "\"{0}\" ile Karşılaştır"
+  "BrowseCompareWithSelected": "\"{0}\" ile Karşılaştır",
+
+  "DevLocalProjectsTab": "Yerel Projeler",
+  "DevLocalProjectsNotice": "Sezgisel tarama: standart proje dosyalarına (pom.xml, Gradle, Eclipse/NetBeans, .sln/.csproj, package.json, Cargo.toml vb.) sahip Git dışındaki klasörleri bulur. Zaman zaman yanlış pozitif (false positive) gösterebilir veya proje dosyası olmayan düz klasörleri kaçırabilir. Git depoları Depolar sekmesinde tam doğrulukla listelenir.",
+  "DevLocalSearchWatermark": "Yerel projeleri ad, yol, teknoloji veya işaretçiye göre filtrele...",
+  "DevScanningLocalProjects": "Git dışındaki yerel projeler taranıyor...",
+  "DevLocalProjectsFound": "{0:N0} yerel proje bulundu",
+  "DevNoGitBadge": "Git Yok",
+  "DevSortOldest": "En Eski Önce"
 }

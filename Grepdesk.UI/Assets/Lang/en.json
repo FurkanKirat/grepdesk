@@ -985,5 +985,13 @@
   "BrowseCompareFolders": "Compare Folders",
   "BrowseSelectForCompare": "Select for Compare",
   "BrowseSelectedForCompare": "\"{0}\" selected for compare",
-  "BrowseCompareWithSelected": "Compare with \"{0}\""
+  "BrowseCompareWithSelected": "Compare with \"{0}\"",
+
+  "DevLocalProjectsTab": "Local Projects",
+  "DevLocalProjectsNotice": "Heuristic scan: finds non-Git folders with common project files (pom.xml, Gradle, Eclipse/NetBeans, .sln/.csproj, package.json, Cargo.toml, etc.). May occasionally show false positives or miss plain folders without standard project files. Git repositories are listed accurately under the Repositories tab.",
+  "DevLocalSearchWatermark": "Filter local projects by name, path, stack, or marker...",
+  "DevScanningLocalProjects": "Scanning for non-Git local projects...",
+  "DevLocalProjectsFound": "{0:N0} local projects found",
+  "DevNoGitBadge": "No Git",
+  "DevSortOldest": "Oldest First"
 }
