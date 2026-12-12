@@ -59,4 +59,17 @@ public class ErrorLogTests
         var text = File.ReadAllText(path!);
         Assert.Contains($"#{AppInfo.InternalBuild}", text);
     }
+    /// <summary>A crash found at the next start describes another process: this one only reports it.</summary>
+    [Fact]
+    public void A_crash_reported_later_labels_the_reporters_build_and_command_line()
+    {
+        using var dir = new TempDir();
+
+        var path = ErrorLog.Write("crash found at next start", "Process 42, build 0.2.0 #1 (old)", dir.Path, reportedLater: true);
+
+        var text = File.ReadAllText(path!);
+        Assert.Contains($"Reported by: Grepdesk {AppInfo.Display}", text);
+        Assert.Contains("Reporter command line: ", text);
+        Assert.DoesNotContain("\nCommand line: ", text.Replace("\r\n", "\n"));
+    }
 }

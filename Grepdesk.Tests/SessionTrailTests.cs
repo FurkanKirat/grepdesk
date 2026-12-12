@@ -118,4 +118,64 @@ public class SessionTrailTests
         Assert.Contains("Top level window is idle", report);
         Assert.DoesNotContain("Other.exe", report);
     }
+    [Fact]
+    public void Trail_records_the_crashed_processs_own_command_line()
+    {
+        using var dir = new TempDir();
+        File.WriteAllLines(
+            Path.Combine(dir.Path, "session-4242.trail"),
+            [$"4242 {Boot.AddHours(1):O} #3 0.2.0 #3 (abc1234)", @"Command line: C:\app\Grepdesk.UI.dll C:\docs\a.pdf", "10:00:00.000 viewer: opened"]);
+
+        var crash = Assert.Single(SessionTrail.TakeCrashes(dir.Path, isRunning: (_, _) => false, bootUtc: Boot));
+
+        Assert.Equal(@"C:\app\Grepdesk.UI.dll C:\docs\a.pdf", crash.CommandLine);
+        Assert.Equal(["10:00:00.000 viewer: opened"], crash.Trail);
+        Assert.Contains(@"Command line: C:\app\Grepdesk.UI.dll C:\docs\a.pdf", crash.ToString());
+    }
+
+    [Fact]
+    public void A_trail_without_a_command_line_still_reads_every_step()
+    {
+        using var dir = new TempDir();
+        WriteTrail(dir.Path, 4242, Boot.AddHours(1), "10:00:00.000 start: Grepdesk 0.2.0 #2", "10:00:01.000 main window: opened");
+
+        var crash = Assert.Single(SessionTrail.TakeCrashes(dir.Path, isRunning: (_, _) => false, bootUtc: Boot));
+
+        Assert.Null(crash.CommandLine);
+        Assert.Equal(2, crash.Trail.Count);
+    }
+
+    [Fact]
+    public void Report_source_names_older_and_newer_builds_and_missing_windows_records()
+    {
+        var crash = new SessionTrail.Crash(1, Boot, Boot, ["step"], InternalBuild: 3) { SystemReport = "Windows: crashed", SystemReportChecked = true };
+
+        Assert.Equal("crash found at next start", CrashHandling.ReportSource(crash, currentBuild: 3));
+        Assert.Equal("crash found at next start (older build #3)", CrashHandling.ReportSource(crash, currentBuild: 4));
+        Assert.Equal("crash found at next start (newer build #3)", CrashHandling.ReportSource(crash, currentBuild: 2));
+        Assert.Equal("crash found at next start", CrashHandling.ReportSource(crash, currentBuild: 0));
+
+        var legacy = new SessionTrail.Crash(1, Boot, Boot, ["step"]);
+        Assert.Equal("crash found at next start (older build)", CrashHandling.ReportSource(legacy, currentBuild: 3));
+
+        // Checked, nothing found: ended from outside. Not checked (event log unreadable, not Windows): still a crash.
+        var killed = crash with { SystemReport = null };
+        Assert.True(killed.NoSystemRecord);
+        Assert.Equal("ended without a Windows crash record, found at next start", CrashHandling.ReportSource(killed, currentBuild: 3));
+        Assert.Contains("no crash or hang recorded", killed.ToString());
+        var unchecked_ = killed with { SystemReportChecked = false };
+        Assert.Equal("crash found at next start", CrashHandling.ReportSource(unchecked_, currentBuild: 3));
+    }
+
+    /// <summary>A long session must not fill the 50-event window with other apps' crashes before its own.</summary>
+    [Fact]
+    public void Event_log_is_searched_from_just_before_the_last_step()
+    {
+        var started = Boot.AddHours(1);
+        var longSession = new SessionTrail.Crash(1, started, started.AddDays(20), ["step"]);
+        Assert.Equal(started.AddDays(20).AddMinutes(-1), SessionTrail.EventSearchStart(longSession));
+
+        var shortSession = new SessionTrail.Crash(1, started, started.AddSeconds(10), ["step"]);
+        Assert.Equal(started, SessionTrail.EventSearchStart(shortSession));
+    }
 }

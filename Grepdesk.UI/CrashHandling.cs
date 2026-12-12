@@ -65,6 +65,22 @@ internal static class CrashHandling
         currentBuild <= 0 || crash.InternalBuild == currentBuild;
 
     /// <summary>
+    /// The log line's source: whether Windows recorded a crash at all (a process
+    /// ended from outside, by a debugger or Task Manager, leaves a trail but no
+    /// record), and how the crashed build relates to the one reporting it.
+    /// </summary>
+    internal static string ReportSource(SessionTrail.Crash crash, int currentBuild)
+    {
+        var what = crash.NoSystemRecord
+            ? "ended without a Windows crash record, found at next start"
+            : "crash found at next start";
+        if (IsFromCurrentBuild(crash, currentBuild)) return what;
+        return crash.InternalBuild is { } n
+            ? $"{what} ({(n < currentBuild ? "older" : "newer")} build #{n})"
+            : $"{what} (older build)";
+    }
+
+    /// <summary>
     /// Looks for runs that ended in a crash nothing could catch, logs them with
     /// Windows' record of the crash, and shows what was found. Off the UI thread:
     /// asking the event log takes a moment.
@@ -78,12 +94,7 @@ internal static class CrashHandling
             {
                 var found = SessionTrail.TakeCrashes().Select(SessionTrail.WithSystemReport).ToList();
                 foreach (var crash in found)
-                {
-                    var source = IsFromCurrentBuild(crash, AppInfo.InternalBuild)
-                        ? "crash found at next start"
-                        : $"crash found at next start (older build{(crash.InternalBuild is { } n ? $" #{n}" : "")})";
-                    ErrorLog.Write(source, crash.ToString());
-                }
+                    ErrorLog.Write(ReportSource(crash, AppInfo.InternalBuild), crash.ToString(), reportedLater: true);
                 return found;
             });
         }

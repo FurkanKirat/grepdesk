@@ -23,7 +23,12 @@ internal static class ErrorLog
         Write(source, exception.ToString(), directory);
 
     /// <summary>A problem that isn't an exception here: a crash found after the fact, a file the OS can't play.</summary>
-    public static string? Write(string source, string details, string? directory = null)
+    /// <param name="reportedLater">
+    /// The details describe another, earlier process (a crash found at the next
+    /// start): this process is only the reporter, and its build and command line
+    /// are labelled as such so they aren't read as the crashed process's.
+    /// </param>
+    public static string? Write(string source, string details, string? directory = null, bool reportedLater = false)
     {
         directory ??= Directory;
         try
@@ -33,10 +38,11 @@ internal static class ErrorLog
                 System.IO.Directory.CreateDirectory(directory);
                 var path = Path.Combine(directory, $"grepdesk-{DateTime.Now:yyyy-MM-dd}.log");
 
+                var environment = $"Grepdesk {AppInfo.Display} · {RuntimeInformation.OSDescription} · .NET {Environment.Version}";
                 var entry = new StringBuilder()
                     .AppendLine($"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] {source}")
-                    .AppendLine($"Grepdesk {AppInfo.Display} · {RuntimeInformation.OSDescription} · .NET {Environment.Version}")
-                    .AppendLine($"Command line: {Environment.CommandLine}")
+                    .AppendLine(reportedLater ? $"Reported by: {environment}" : environment)
+                    .AppendLine($"{(reportedLater ? "Reporter command line" : "Command line")}: {Environment.CommandLine}")
                     .AppendLine(details.TrimEnd())
                     .AppendLine();
                 File.AppendAllText(path, entry.ToString());

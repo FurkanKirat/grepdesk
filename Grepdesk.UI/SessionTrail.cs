@@ -20,7 +20,10 @@ internal static class SessionTrail
     private static readonly Lock Gate = new();
     private static readonly TrailLines Lines = new(KeepLines);
     private static string? _path;
-    private static string _header = "";
+    private static string[] _header = [];
+
+    /// <summary>Second header line: how the process was started (installed exe or a Debug build, which file).</summary>
+    private const string CommandLinePrefix = "Command line: ";
 
     /// <summary>A process that ended without closing its trail.</summary>
     public sealed record Crash(
@@ -29,10 +32,20 @@ internal static class SessionTrail
         DateTime LastWriteUtc,
         IReadOnlyList<string> Trail,
         int? InternalBuild = null,
-        string? AppDisplay = null)
+        string? AppDisplay = null,
+        string? CommandLine = null)
     {
         /// <summary>What Windows recorded about it, if it recorded anything.</summary>
         public string? SystemReport { get; init; }
+
+        /// <summary>The event log was read for it (so a missing <see cref="SystemReport"/> means Windows has none).</summary>
+        public bool SystemReportChecked { get; init; }
+
+        /// <summary>
+        /// Windows recorded no crash or hang: the process was most likely ended
+        /// from outside (a debugger stop, Task Manager, signing out), not crashed.
+        /// </summary>
+        public bool NoSystemRecord => SystemReportChecked && SystemReport is null;
 
         public override string ToString()
         {
@@ -41,7 +54,9 @@ internal static class SessionTrail
                 : InternalBuild is { } n ? $", build #{n}" : "";
             var text = new StringBuilder()
                 .AppendLine($"Process {ProcessId}{build}, started {StartedUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss}, last activity {LastWriteUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss}");
+            if (CommandLine is not null) text.AppendLine($"{CommandLinePrefix}{CommandLine}");
             if (SystemReport is not null) text.AppendLine().AppendLine(SystemReport.TrimEnd());
+            else if (NoSystemRecord) text.AppendLine().AppendLine("Windows: no crash or hang recorded for this process (ended from outside? a debugger stop, Task Manager, signing out)");
             text.AppendLine().AppendLine("Last steps:");
             foreach (var line in Trail) text.AppendLine("  " + line);
             return text.ToString();
@@ -58,9 +73,13 @@ internal static class SessionTrail
             lock (Gate)
             {
                 _path = Path.Combine(directory, $"session-{Environment.ProcessId}.trail");
-                _header = AppInfo.InternalBuild > 0
-                    ? $"{Environment.ProcessId} {self.StartTime.ToUniversalTime():O} #{AppInfo.InternalBuild} {AppInfo.Display}"
-                    : $"{Environment.ProcessId} {self.StartTime.ToUniversalTime():O}";
+                _header =
+                [
+                    AppInfo.InternalBuild > 0
+                        ? $"{Environment.ProcessId} {self.StartTime.ToUniversalTime():O} #{AppInfo.InternalBuild} {AppInfo.Display}"
+                        : $"{Environment.ProcessId} {self.StartTime.ToUniversalTime():O}",
+                    CommandLinePrefix + Environment.CommandLine.ReplaceLineEndings(" "),
+                ];
                 Lines.Clear();
             }
             Note($"start: Grepdesk {AppInfo.Display}");
@@ -79,7 +98,7 @@ internal static class SessionTrail
         {
             if (_path is null) return;
             Lines.Add($"{DateTime.Now:HH:mm:ss.fff}", text.ToString(CultureInfo.InvariantCulture));
-            try { File.WriteAllLines(_path, Lines.Prepend(_header)); }
+            try { File.WriteAllLines(_path, _header.Concat(Lines)); }
             catch { /* a full disk must not break what the user is doing */ }
         }
     }
@@ -176,7 +195,15 @@ internal static class SessionTrail
                 var claimed = file + ".taken";
                 File.Move(file, claimed);
                 File.Delete(claimed);
-                if (started > bootUtc) crashes.Add(new Crash(pid, started, lastWrite, lines[1..], internalBuild, appDisplay));
+                if (started > bootUtc)
+                {
+                    // Trails from before #3 have no command line line: the steps start right after the header.
+                    var commandLine = lines.Length > 1 && lines[1].StartsWith(CommandLinePrefix, StringComparison.Ordinal)
+                        ? lines[1][CommandLinePrefix.Length..]
+                        : null;
+                    var steps = lines[(commandLine is null ? 1 : 2)..];
+                    crashes.Add(new Crash(pid, started, lastWrite, steps, internalBuild, appDisplay, commandLine));
+                }
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
@@ -240,16 +267,30 @@ internal static class SessionTrail
         if (!OperatingSystem.IsWindows()) return crash;
         try
         {
-            var since = crash.StartedUtc.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture);
+            var since = EventSearchStart(crash).ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture);
             var xml = RunWevtutil(
                 "qe", "Application", "/f:xml", "/c:50",
                 $"/q:*[System[(EventID=1000 or EventID=1002 or EventID=1026) and TimeCreated[@SystemTime>='{since}']]]");
-            return xml is null ? crash : crash with { SystemReport = ParseEvents(xml, crash.ProcessId) };
+            return xml is null
+                ? crash
+                : crash with { SystemReport = ParseEvents(xml, crash.ProcessId), SystemReportChecked = true };
         }
         catch
         {
             return crash;
         }
+    }
+
+    /// <summary>
+    /// The crash (or the hang's termination) comes after the trail's last write,
+    /// so events are read oldest-first from just before it. Reading from the
+    /// process's start instead let a long session's 50-event cap fill up with
+    /// other apps' crashes before reaching its own.
+    /// </summary>
+    internal static DateTime EventSearchStart(Crash crash)
+    {
+        var beforeLastStep = crash.LastWriteUtc - TimeSpan.FromMinutes(1);
+        return beforeLastStep > crash.StartedUtc ? beforeLastStep : crash.StartedUtc;
     }
 
     internal static string? ParseEvents(string xml, int pid)
@@ -320,6 +361,7 @@ internal static class SessionTrail
             try { process.Kill(); } catch { }
             return null;
         }
-        return output.Result;
+        // A failed query prints nothing: that must not read as "Windows recorded no crash".
+        return process.ExitCode == 0 ? output.Result : null;
     }
 }
