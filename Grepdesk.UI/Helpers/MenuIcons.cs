@@ -33,6 +33,7 @@ internal static class MenuIcons
     private const string Apps = "M4 8h4V4H4v4zm6 12h4v-4h-4v4zm-6 0h4v-4H4v4zm0-6h4v-4H4v4zm6 0h4v-4h-4v4zm6-10v4h4V4h-4zm-6 4h4V4h-4v4zm6 6h4v-4h-4v4zm0 6h4v-4h-4v4z";
     private const string Code = "M9.4 16.6L4.8 12l4.6-4.6L8 6l-6 6 6 6 1.4-1.4zm5.2 0l4.6-4.6-4.6-4.6L16 6l6 6-6 6-1.4-1.4z";
     private const string Lock = "M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.1-9H8.9V6c0-1.71 1.39-3.1 3.1-3.1 1.71 0 3.1 1.39 3.1 3.1v2z";
+    private const string Compare = "M10 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h5v2h2V1h-2v2zm0 15H5l5-6v6zm9-15h-5v2h5v13l-5-6v9h5c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2z";
 
     private static readonly Dictionary<string, string> ByKey = new()
     {
@@ -66,6 +67,10 @@ internal static class MenuIcons
         ["ContextMenuOpenWith"] = Apps,
         ["Editor"] = Code,
         ["BrowseWhoIsLocking"] = Lock,
+        ["BrowseCompareFiles"] = Compare,
+        ["BrowseCompareFolders"] = Compare,
+        ["BrowseSelectForCompare"] = Compare,
+        ["BrowseCompareWithSelected"] = Compare,
     };
 
     private static readonly Dictionary<string, Geometry> Cache = new();

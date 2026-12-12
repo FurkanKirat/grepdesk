@@ -1,0 +1,76 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:diff="using:Grepdesk.UI.Diff"
+        x:Class="Grepdesk.UI.Diff.FileDiffWindow"
+        Icon="avares://Grepdesk.UI/Assets/icon.ico"
+        Width="1120" Height="720"
+        MinWidth="760" MinHeight="480"
+        Background="#1e1e2e">
+
+    <Window.Styles>
+        <Style Selector="Button">
+            <Setter Property="Background" Value="#313244"/>
+            <Setter Property="Foreground" Value="#cdd6f4"/>
+            <Setter Property="CornerRadius" Value="6"/>
+            <Setter Property="Padding" Value="12,6"/>
+        </Style>
+        <Style Selector="CheckBox">
+            <Setter Property="Foreground" Value="#cdd6f4"/>
+        </Style>
+        <Style Selector="ListBox.diffList">
+            <Setter Property="Background" Value="#181825"/>
+            <Setter Property="BorderBrush" Value="#313244"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="6"/>
+            <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled"/>
+        </Style>
+        <Style Selector="ListBox.diffList ListBoxItem">
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="MinHeight" Value="0"/>
+        </Style>
+    </Window.Styles>
+
+    <DockPanel Margin="16">
+        <!-- Header controls -->
+        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="12,0,0,0">
+                <CheckBox x:Name="ChangesOnlyCheckBox" FontSize="12"/>
+                <Button x:Name="SwapButton"/>
+                <Button x:Name="RefreshButton"/>
+            </StackPanel>
+            <StackPanel Spacing="2">
+                <TextBlock x:Name="StatsText" Foreground="#cdd6f4" FontSize="14" FontWeight="SemiBold"/>
+                <TextBlock x:Name="NoticeText" Foreground="#f9e2af" FontSize="12" IsVisible="False"/>
+            </StackPanel>
+        </DockPanel>
+
+        <!-- Path bar -->
+        <Grid DockPanel.Dock="Top" ColumnDefinitions="*,8,*" Margin="0,0,0,8">
+            <Border Grid.Column="0" Background="#181825" BorderBrush="#313244" BorderThickness="1" CornerRadius="6" Padding="10,6">
+                <TextBlock x:Name="LeftPathText" Foreground="#a6adc8" FontSize="12" TextTrimming="CharacterEllipsis"/>
+            </Border>
+            <Border Grid.Column="2" Background="#181825" BorderBrush="#313244" BorderThickness="1" CornerRadius="6" Padding="10,6">
+                <TextBlock x:Name="RightPathText" Foreground="#a6adc8" FontSize="12" TextTrimming="CharacterEllipsis"/>
+            </Border>
+        </Grid>
+
+        <!-- Side-by-side lines -->
+        <ListBox x:Name="DiffList" Classes="diffList">
+            <ListBox.ItemTemplate>
+                <DataTemplate x:DataType="diff:DiffLineItem">
+                    <Grid ColumnDefinitions="52,*,1,52,*" Background="{Binding RowBackground}">
+                        <TextBlock Grid.Column="0" Text="{Binding LeftNumber}" Foreground="#6c7086" FontFamily="Consolas,Monospace"
+                                   FontSize="12" TextAlignment="Right" Padding="6,2"/>
+                        <TextBlock Grid.Column="1" Text="{Binding LeftText}" Foreground="{Binding LeftForeground}" FontFamily="Consolas,Monospace"
+                                   FontSize="12" Padding="8,2" TextWrapping="Wrap"/>
+                        <Border Grid.Column="2" Background="#313244"/>
+                        <TextBlock Grid.Column="3" Text="{Binding RightNumber}" Foreground="#6c7086" FontFamily="Consolas,Monospace"
+                                   FontSize="12" TextAlignment="Right" Padding="6,2"/>
+                        <TextBlock Grid.Column="4" Text="{Binding RightText}" Foreground="{Binding RightForeground}" FontFamily="Consolas,Monospace"
+                                   FontSize="12" Padding="8,2" TextWrapping="Wrap"/>
+                    </Grid>
+                </DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
+    </DockPanel>
+</Window>

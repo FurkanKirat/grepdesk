@@ -437,8 +437,21 @@
                     </DockPanel>
                 </Border>
 
-                <TextBox x:Name="ContentSearchBox" Classes="search" DockPanel.Dock="Top" Margin="0,0,0,10"
+                <TextBox x:Name="ContentSearchBox" Classes="search" DockPanel.Dock="Top" Margin="0,0,0,8"
                          Watermark="Text to search inside files - press Enter..."/>
+
+                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="12,0,0,0">
+                        <TextBlock x:Name="ContentGlobLabel" Classes="label"/>
+                        <TextBox x:Name="ContentGlobBox" Width="210" FontSize="12" Padding="8,4"
+                                 Background="#313244" Foreground="White" BorderBrush="#45475a" CornerRadius="6"/>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Spacing="14" VerticalAlignment="Center">
+                        <CheckBox x:Name="ContentRegexCheckBox" FontSize="12"/>
+                        <CheckBox x:Name="ContentCaseCheckBox" FontSize="12"/>
+                        <CheckBox x:Name="ContentGitIgnoreCheckBox" FontSize="12" IsChecked="True"/>
+                    </StackPanel>
+                </DockPanel>
 
                 <DockPanel DockPanel.Dock="Top" Margin="2,0,0,8">
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" Margin="12,0,0,0">

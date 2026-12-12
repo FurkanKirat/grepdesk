@@ -3,13 +3,14 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
 
 namespace Grepdesk.Core.ContentSearch;
 
-public record ContentMatch(string FullPath, string Snippet);
+public record ContentMatch(string FullPath, string Snippet, int LineNumber = 0, string? MatchedText = null);
 
 public enum SkipReason
 {
@@ -89,16 +90,51 @@ public static class ContentSearcher
         string query,
         Action<SkippedFile>? onSkipped = null,
         CancellationToken ct = default) =>
-        SearchAsync(filePaths, query, onSkipped, onFileScanned: null, ct);
+        SearchAsync(filePaths, query, new ContentSearchOptions(), onSkipped, onFileScanned: null, ct);
 
-    public static async IAsyncEnumerable<ContentMatch> SearchAsync(
+    public static IAsyncEnumerable<ContentMatch> SearchAsync(
         IEnumerable<string> filePaths,
         string query,
         Action<SkippedFile>? onSkipped,
         Action<int>? onFileScanned,
+        CancellationToken ct = default) =>
+        SearchAsync(filePaths, query, new ContentSearchOptions(), onSkipped, onFileScanned, ct);
+
+    public static bool TryCompileRegex(string pattern, bool caseSensitive, out Regex? regex, out string? error)
+    {
+        try
+        {
+            var opts = RegexOptions.CultureInvariant | RegexOptions.Multiline;
+            if (!caseSensitive) opts |= RegexOptions.IgnoreCase;
+            regex = new Regex(pattern, opts, TimeSpan.FromSeconds(2));
+            error = null;
+            return true;
+        }
+        catch (ArgumentException ex)
+        {
+            regex = null;
+            error = ex.Message;
+            return false;
+        }
+    }
+
+    public static async IAsyncEnumerable<ContentMatch> SearchAsync(
+        IEnumerable<string> filePaths,
+        string query,
+        ContentSearchOptions? options,
+        Action<SkippedFile>? onSkipped = null,
+        Action<int>? onFileScanned = null,
         [EnumeratorCancellation] CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(query)) yield break;
+
+        options ??= new ContentSearchOptions();
+        Regex? compiledRegex = null;
+        if (options.UseRegex)
+        {
+            if (!TryCompileRegex(query, options.CaseSensitive, out compiledRegex, out var error))
+                throw new ArgumentException($"Invalid regular expression: {error}", nameof(query));
+        }
 
         var channel = Channel.CreateUnbounded<ContentMatch>();
         using var semaphore = new SemaphoreSlim(MaxConcurrency);
@@ -119,7 +155,7 @@ public static class ContentSearcher
                     {
                         try
                         {
-                            var result = await SearchSingleFileAsync(path, query, ct);
+                            var result = await SearchSingleFileAsync(path, query, options, compiledRegex, ct);
                             if (result.Match is not null)
                                 await channel.Writer.WriteAsync(result.Match, ct);
                             else if (result.Skipped is { } skipped)
@@ -154,7 +190,7 @@ public static class ContentSearcher
     }
 
     private static async Task<(ContentMatch? Match, SkippedFile? Skipped)> SearchSingleFileAsync(
-        string path, string query, CancellationToken ct)
+        string path, string query, ContentSearchOptions options, Regex? compiledRegex, CancellationToken ct)
     {
         var ext = Path.GetExtension(path);
         if (!ExtractorRegistry.TryGetExtractor(ext, out var extractor))
@@ -182,10 +218,47 @@ public static class ContentSearcher
             return (null, new SkippedFile(path, extracted.FailureReason ?? SkipReason.ExtractionFailed, extracted.Detail));
 
         var content = extracted.Text!;
-        var idx = content.IndexOf(query, StringComparison.OrdinalIgnoreCase);
-        if (idx < 0) return (null, null); // read fine, just no match — not a skip
+        int idx;
+        int matchLen;
+        string matchedText;
 
-        return (new ContentMatch(path, BuildSnippet(content, idx, query.Length)), null);
+        if (compiledRegex is not null)
+        {
+            try
+            {
+                var m = compiledRegex.Match(content);
+                if (!m.Success) return (null, null);
+                idx = m.Index;
+                matchLen = m.Length;
+                matchedText = m.Value;
+            }
+            catch (RegexMatchTimeoutException)
+            {
+                return (null, new SkippedFile(path, SkipReason.ExtractionFailed, "Regex match timed out"));
+            }
+        }
+        else
+        {
+            var cmp = options.CaseSensitive ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+            idx = content.IndexOf(query, cmp);
+            if (idx < 0) return (null, null); // read fine, just no match — not a skip
+            matchLen = query.Length;
+            matchedText = content.Substring(idx, matchLen);
+        }
+
+        var lineNumber = CountLinesUpTo(content, idx);
+        return (new ContentMatch(path, BuildSnippet(content, idx, matchLen), lineNumber, matchedText), null);
+    }
+
+    private static int CountLinesUpTo(string content, int index)
+    {
+        var line = 1;
+        var limit = Math.Min(index, content.Length);
+        for (var i = 0; i < limit; i++)
+        {
+            if (content[i] == '\n') line++;
+        }
+        return line;
     }
 
     private static string BuildSnippet(string content, int matchIndex, int matchLength)

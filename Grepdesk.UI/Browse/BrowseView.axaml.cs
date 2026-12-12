@@ -11,6 +11,7 @@ using Grepdesk.Core.Browse;
 using Grepdesk.Core.Developer;
 using Grepdesk.Core.Editor;
 using Grepdesk.Core.Transfer;
+using Grepdesk.UI.Diff;
 using Grepdesk.UI.Helpers;
 using Grepdesk.UI.Jobs;
 
@@ -29,6 +30,7 @@ public partial class BrowseView : UserControl
     /// <summary>"This PC", the list of drives. Not a path, so it never collides with one.</summary>
     internal const string ThisPc = "";
     private const int SidebarHistoryLimit = 8;
+    private static string? _compareAnchorPath;
 
     private readonly NavigationHistory _history = new();
     private readonly UndoHistory _undo = new();
@@ -1548,6 +1550,32 @@ public partial class BrowseView : UserControl
         if (selection.Any(r => r.IsDirectory))
             menu.Add(Item("BrowseCalculateSizes", () => _ = CalculateFolderSizesAsync(forceFull: true, selection.Where(r => r.IsDirectory).Select(r => r.Entry).ToList()), new KeyGesture(Key.S, KeyModifiers.Control | KeyModifiers.Shift)));
 
+        if (selection.Count == 2 && selection.All(r => !r.IsDirectory))
+            menu.Add(Item("BrowseCompareFiles", () => OpenFileDiff(selection[0].FullPath, selection[1].FullPath)));
+        else if (selection.Count == 2 && selection.All(r => r.IsDirectory))
+            menu.Add(Item("BrowseCompareFolders", () => OpenFolderDiff(selection[0].FullPath, selection[1].FullPath)));
+        else if (single is { IsDirectory: false } && Settings.DeveloperMode)
+        {
+            menu.Add(Item("BrowseSelectForCompare", () =>
+            {
+                _compareAnchorPath = single.FullPath;
+                SetMessage(() => Loc.Get("BrowseSelectedForCompare", single.Name));
+            }));
+            if (!string.IsNullOrEmpty(_compareAnchorPath) &&
+                !string.Equals(_compareAnchorPath, single.FullPath, PathUtil.Comparison) &&
+                File.Exists(_compareAnchorPath))
+            {
+                var anchor = _compareAnchorPath;
+                var item = new MenuItem
+                {
+                    Header = Loc.Get("BrowseCompareWithSelected", Path.GetFileName(anchor)),
+                    Icon = MenuIcons.For("BrowseCompareWithSelected")
+                };
+                item.Click += (_, _) => OpenFileDiff(anchor, single.FullPath);
+                menu.Add(item);
+            }
+        }
+
         menu.Add(new Separator());
         menu.Add(Item("ContextMenuCompress", () => StartJob("--compress", paths)));
         var zips = paths.Where(p => string.Equals(Path.GetExtension(p), ".zip", StringComparison.OrdinalIgnoreCase)).ToList();
@@ -2052,6 +2080,18 @@ public partial class BrowseView : UserControl
         _renaming = null;
         _renameBox = null;
         row.IsRenaming = false;
+    }
+
+    private void OpenFileDiff(string leftPath, string rightPath)
+    {
+        if (TopLevel.GetTopLevel(this) is Window owner)
+            new FileDiffWindow(leftPath, rightPath).Show(owner);
+    }
+
+    private void OpenFolderDiff(string leftFolder, string rightFolder)
+    {
+        if (TopLevel.GetTopLevel(this) is Window owner)
+            new FolderCompareWindow(leftFolder, rightFolder, Shell).Show(owner);
     }
 
     private void Report(ShellActionResult? result, string failureKey, params object[] args)

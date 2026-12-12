@@ -38,6 +38,7 @@ public partial class BrowsePane : UserControl
     public int ActiveIndex => _activeIndex;
     public BrowseView? ActiveView => _activeIndex >= 0 && _activeIndex < _tabs.Count ? _tabs[_activeIndex] : null;
     public ToggleButton DualPaneButton => DualPaneToggle;
+    public Button CompareButton => CompareFoldersButton;
 
     public event Action<BrowsePane>? Activated;
     public event Action? SessionChanged;
@@ -67,6 +68,7 @@ public partial class BrowsePane : UserControl
     {
         ToolTip.SetTip(NewTabButton, Loc.Get("BrowseNewTab"));
         ToolTip.SetTip(DualPaneToggle, Loc.Get("BrowseDualPane"));
+        ToolTip.SetTip(CompareFoldersButton, Loc.Get("BrowseComparePanes"));
         foreach (var tab in _tabs)
             tab.ApplyLanguage();
         RebuildTabStrip();

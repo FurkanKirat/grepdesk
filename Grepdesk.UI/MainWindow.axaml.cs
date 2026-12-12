@@ -282,6 +282,11 @@ public partial class MainWindow : Window
             ContentScopeLabel.Text = Loc.Get("ScopeLabel");
             ContentFolderText.Text = _contentSearchFolder ?? Loc.Get("NotSelected");
             ContentSearchBox.Watermark = Loc.Get("ContentSearchWatermark");
+            ContentRegexCheckBox.Content = Loc.Get("ContentOptionRegex");
+            ContentCaseCheckBox.Content = Loc.Get("ContentOptionCase");
+            ContentGitIgnoreCheckBox.Content = Loc.Get("ContentOptionGitIgnore");
+            ContentGlobLabel.Text = Loc.Get("ContentOptionGlobLabel");
+            ContentGlobBox.Watermark = Loc.Get("ContentOptionGlobWatermark");
             SupportedFormatsText.Text = Loc.Get("SupportedFormats");
             ContentChooseFolderButton.Content = Loc.Get("ChooseFolder");
             ContentSkippedDetailsButton.Content = Loc.Get("ContentSkippedDetails");
@@ -1691,6 +1696,18 @@ public partial class MainWindow : Window
             return;
         }
 
+        var options = new ContentSearchOptions(
+            UseRegex: ContentRegexCheckBox.IsChecked == true,
+            CaseSensitive: ContentCaseCheckBox.IsChecked == true,
+            RespectGitIgnore: ContentGitIgnoreCheckBox.IsChecked == true,
+            FileGlob: ContentGlobBox.Text);
+
+        if (options.UseRegex && !ContentSearcher.TryCompileRegex(query, options.CaseSensitive, out _, out var regexError))
+        {
+            SetStatus(ContentStatusText, () => Loc.Get("ContentInvalidRegex", regexError ?? ""));
+            return;
+        }
+
         _contentSearchCts.Cancel();
         _contentSearchCts = new CancellationTokenSource();
         var token = _contentSearchCts.Token;
@@ -1704,7 +1721,7 @@ public partial class MainWindow : Window
         {
             // Walk the chosen folder off the UI thread so we know the total file count for percentage progress.
             var folder = _contentSearchFolder;
-            var candidates = await Task.Run(() => EnumerateSearchableFiles(folder, token).ToList(), token);
+            var candidates = await Task.Run(() => ContentFileEnumerator.EnumerateSearchableFiles(folder, options, token).ToList(), token);
             if (token.IsCancellationRequested) return;
 
             var totalFiles = candidates.Count;
@@ -1755,9 +1772,10 @@ public partial class MainWindow : Window
 
             SetStatus(ContentStatusText, () => Loc.Get("ScanningMatches", 0, 0.0, 0, totalFiles));
 
-            await foreach (var match in ContentSearcher.SearchAsync(candidates, query, OnSkipped, OnFileScanned, token))
+            await foreach (var match in ContentSearcher.SearchAsync(candidates, query, options, OnSkipped, OnFileScanned, token))
             {
-                var item = new ResultItem(SearchResult.FromDisk(match.FullPath), match.Snippet, snippetHighlight: query);
+                var highlight = string.IsNullOrEmpty(match.MatchedText) ? query : match.MatchedText;
+                var item = new ResultItem(SearchResult.FromDisk(match.FullPath), match.Snippet, snippetHighlight: highlight);
                 InsertSorted(_contentResults, item, ResultOrdering.ForItems(Settings.Sort));
                 Interlocked.Increment(ref matchCount);
                 PostScanStatus(force: true);
@@ -1776,37 +1794,5 @@ public partial class MainWindow : Window
             }
         }
         catch (OperationCanceledException) { }
-    }
-
-    private static IEnumerable<string> EnumerateSearchableFiles(string root, CancellationToken ct)
-    {
-        var extensions = new HashSet<string>(ExtractorRegistry.AllSupportedExtensions, System.StringComparer.OrdinalIgnoreCase);
-        var pending = new Stack<string>();
-        pending.Push(root);
-
-        while (pending.Count > 0)
-        {
-            ct.ThrowIfCancellationRequested();
-            var dir = pending.Pop();
-
-            IEnumerable<string> files = System.Array.Empty<string>();
-            try { files = Directory.EnumerateFiles(dir).ToList(); }
-            catch { /* locked / unauthorized — skip this directory's files */ }
-
-            foreach (var f in files)
-                if (extensions.Contains(Path.GetExtension(f)))
-                    yield return f;
-
-            IEnumerable<DirectoryInfo> subDirs = System.Array.Empty<DirectoryInfo>();
-            try { subDirs = new DirectoryInfo(dir).EnumerateDirectories().ToList(); }
-            catch { /* locked / unauthorized — skip subdirectories */ }
-
-            foreach (var sub in subDirs)
-            {
-                if (sub.Attributes.HasFlag(FileAttributes.ReparsePoint) && sub.LinkTarget is not null)
-                    continue;
-                pending.Push(sub.FullName);
-            }
-        }
     }
 }

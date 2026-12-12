@@ -4,6 +4,7 @@ using Avalonia.Interactivity;
 using Grepdesk.Core;
 using Grepdesk.Core.Browse;
 using Grepdesk.Core.Editor;
+using Grepdesk.UI.Diff;
 
 namespace Grepdesk.UI.Browse;
 
@@ -64,6 +65,7 @@ public partial class BrowseWorkspace : UserControl
             if (_restoring) return;
             _ = SetDualPaneAsync(LeftPane.DualPaneButton.IsChecked == true);
         };
+        LeftPane.CompareButton.Click += (_, _) => OpenDualPaneFolderCompare();
 
         WirePane(LeftPane);
         WirePane(RightPane);
@@ -113,11 +115,29 @@ public partial class BrowseWorkspace : UserControl
             // Keep Places on the left pane and Preview on the right pane to maximize list space.
             LeftPane.SetChrome(showPlaces: true, showPreview: false, showActiveHighlight: true);
             RightPane.SetChrome(showPlaces: false, showPreview: _previewAllowed, showActiveHighlight: true);
+            LeftPane.CompareButton.IsVisible = true;
         }
         else
         {
             LeftPane.SetChrome(showPlaces: true, showPreview: _previewAllowed, showActiveHighlight: false);
+            LeftPane.CompareButton.IsVisible = false;
         }
+    }
+
+    private void OpenDualPaneFolderCompare()
+    {
+        if (!_dualPane) return;
+        var left = LeftPane.ActiveView?.CurrentFolder;
+        var right = RightPane.ActiveView?.CurrentFolder;
+        if (string.IsNullOrEmpty(left) || string.IsNullOrEmpty(right) ||
+            ZipBrowsePath.IsZipPath(left) || ZipBrowsePath.IsZipPath(right) ||
+            !Directory.Exists(left) || !Directory.Exists(right))
+        {
+            return;
+        }
+
+        if (TopLevel.GetTopLevel(this) is Window owner)
+            new FolderCompareWindow(left, right, Shell).Show(owner);
     }
 
     public void SetPreviewVisible(bool visible)
