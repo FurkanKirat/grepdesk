@@ -151,11 +151,12 @@ Why sixth: Once viewing and editing are mature, users expect to create new docum
 
 Why seventh: Modifying PDF streams/objects (annotations, AcroForms, merging/splitting, and OCR engines) requires new write pipelines beyond PDFium rendering and PdfPig text reading.
 
-- [ ] **PDF annotations & markup**:
-  - Text highlight, underline, strikethrough, freehand ink, sticky notes, text boxes, and an annotations sidebar with save back to PDF.
+- [x] **PDF annotations & markup** (`PdfEditDocument`, `PdfAnnotations`, `PdfView.Editing.cs`, `PdfEditToolbar`):
+  - Text highlight, underline, strikethrough, freehand ink, typed text boxes, and removing annotations (eraser), with undo/redo, saved back to the PDF as an incremental update.
+  - [ ] Sticky notes (`/Text` with popups), moving/resizing placed annotations, and an annotations sidebar.
 - [ ] **Interactive forms & signatures**:
   - AcroForm field rendering, editing, and saving (text fields, checkboxes, radio buttons, dropdowns), plus digital signature verification info.
-- [ ] **PDF page tools (UI & CLI `grepdesk pdf`)**:
-  - Merge multiple PDFs, split / extract page ranges, reorder, delete, and persist rotated pages; optimize/compress and redact text regions.
+- [x] **PDF page tools in the editor**: rotate, reorder (move up/down), delete, insert the pages of another PDF (merge), and extract page ranges to a new PDF (split).
+- [ ] **PDF page tools in the CLI (`grepdesk pdf`)**, a thumbnail sidebar for drag-and-drop reordering, optimize/compress, and true redaction (removing content, not covering it).
 - [ ] **OCR for scanned documents**:
   - Optional OCR backend (e.g., Windows OCR / Tesseract) for scanned PDFs to enable preview text, content search, and copyable text selection.

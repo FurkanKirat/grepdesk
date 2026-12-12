@@ -156,7 +156,8 @@ for the prioritized breakdown across PDF, Word, Excel, PowerPoint, preview, and 
   conditional formatting, frozen panes.
 - [ ] **Word**: tracked changes, comments, headers / footers and page layout.
 - [ ] **Print and export to PDF** from the viewer.
-- [ ] **PDF**: annotation, form filling and page tools (merge, split, rotate).
+- [x] **PDF**: annotation (highlight, underline, strike-out, pen, text, eraser) and page tools (rotate, reorder, delete, insert from another PDF, extract pages), saved as an incremental update.
+- [ ] **PDF**: form filling, sticky notes, an annotations sidebar, page thumbnails for drag-and-drop reordering.
 - [ ] **Preview pane**: render the first slide / page of Office files, not
   only their text.
 

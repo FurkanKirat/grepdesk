@@ -23,7 +23,8 @@ public sealed class PdfRenderer : IDisposable
 
     private static readonly object Gate = new();
 
-    private readonly string _path;
+    private readonly string? _path;
+    private readonly byte[]? _bytes;
     private IDocReader? _reader;
     private GCHandle? _formInfoHandle;
     private double _readerScale;
@@ -34,9 +35,10 @@ public sealed class PdfRenderer : IDisposable
 
     public int TotalPages { get; }
 
-    private PdfRenderer(string path, IReadOnlyList<(double, double)> sizes, int totalPages, IDocReader reader)
+    private PdfRenderer(string? path, byte[]? bytes, IReadOnlyList<(double, double)> sizes, int totalPages, IDocReader reader)
     {
         _path = path;
+        _bytes = bytes;
         PageSizes = sizes;
         TotalPages = totalPages;
         _reader = reader;
@@ -44,11 +46,23 @@ public sealed class PdfRenderer : IDisposable
     }
 
     /// <summary>Opens the file and measures its pages. Throws for files PDFium can't read (corrupt, encrypted).</summary>
-    public static PdfRenderer Open(string path, CancellationToken ct)
+    public static PdfRenderer Open(string path, CancellationToken ct) => Open(path, null, ct);
+
+    /// <summary>Draws a PDF held in memory, such as the PDF editor's preview of unsaved edits.</summary>
+    public static PdfRenderer Open(byte[] bytes, CancellationToken ct) => Open(null, bytes, ct);
+
+    private IDocReader CreateReader(double scale) => CreateReader(_path, _bytes, scale);
+
+    private static IDocReader CreateReader(string? path, byte[]? bytes, double scale) =>
+        bytes is not null
+            ? DocLib.Instance.GetDocReader(bytes, new PageDimensions(scale))
+            : DocLib.Instance.GetDocReader(path!, new PageDimensions(scale));
+
+    private static PdfRenderer Open(string? path, byte[]? bytes, CancellationToken ct)
     {
         lock (Gate)
         {
-            var reader = DocLib.Instance.GetDocReader(path, new PageDimensions(1.0));
+            var reader = CreateReader(path, bytes, 1.0);
             try
             {
                 var total = reader.GetPageCount();
@@ -59,7 +73,7 @@ public sealed class PdfRenderer : IDisposable
                     using var page = reader.GetPageReader(i);
                     sizes.Add((page.GetPageWidth(), page.GetPageHeight()));
                 }
-                return new PdfRenderer(path, sizes, total, reader);
+                return new PdfRenderer(path, bytes, sizes, total, reader);
             }
             catch
             {
@@ -79,7 +93,7 @@ public sealed class PdfRenderer : IDisposable
             {
                 // Docnet fixes the scale per document reader.
                 DisposeReader();
-                _reader = DocLib.Instance.GetDocReader(_path, new PageDimensions(scale));
+                _reader = CreateReader(scale);
                 _readerScale = scale;
             }
 

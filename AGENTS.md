@@ -103,6 +103,7 @@ Grepdesk.UI ──► Grepdesk.Core ◄── Grepdesk.Windows / Grepdesk.Linux 
 - **Lossless Document & Text Editing**:
   - `DocxEditDocument` must only rewrite modified XML parts (`_dirtyParts`) and keep unrecognized XML elements (`NodePiece`) and package entries untouched.
   - `ViewerFile` text editing must preserve the file's original encoding (UTF-8 with/without BOM, UTF-16, or code page) and line endings (`CRLF` vs `LF`).
+  - `PdfEditDocument` saves as an incremental update: the original bytes are kept verbatim and a revision is appended (never rewrite content streams, fonts, forms or signatures). Encrypted PDFs stay read-only.
 
 ### 4.5 Performance & Concurrency Discipline
 - **Hot-Path Allocations**: `FileIndex`, `DiskAnalyzer`, and `CleanupAnalyzer` iterate over millions of entries on whole-PC scans. Avoid LINQ chains or string allocations per entry on hot paths; prefer `ReadOnlySpan<char>`, `Dictionary.GetAlternateLookup<ReadOnlySpan<char>>()`, and `ArrayPool<byte>.Shared`.
@@ -132,7 +133,7 @@ Grepdesk.UI ──► Grepdesk.Core ◄── Grepdesk.Windows / Grepdesk.Linux 
 | **Disk Usage** | `Grepdesk.Core/DiskUsage/DiskAnalyzer.cs`, `DiskClassifier.cs`, `Grepdesk.UI/DiskUsage/DiskUsageView.axaml.cs` |
 | **Cleanup & Duplicates** | `Grepdesk.Core/Cleanup/CleanupAnalyzer.cs`, `CleanupExecutor.cs`, `DuplicateFinder.cs`, `Grepdesk.UI/Cleanup/CleanupView.axaml.cs` |
 | **Smart Organize** | `Grepdesk.Core/Grouping/FolderGrouper.cs`, `FolderOrganizer.cs`, `Grepdesk.UI/Organize/OrganizeView.axaml.cs` |
-| **Viewer & Editors** | `Grepdesk.Core/Viewer/DocxDocument.cs`, `DocxEditDocument.cs`, `XlsxDocument.cs`, `PptxDocument.cs`, `PdfRenderer.cs`, `PdfPageText.cs`, `SiblingFiles.cs`, `Grepdesk.UI/Viewer/FileViewerWindow.axaml.cs`, `DocxEditor.cs`, `XlsxView.cs`, `PptxView.cs` |
+| **Viewer & Editors** | `Grepdesk.Core/Viewer/DocxDocument.cs`, `DocxEditDocument.cs`, `XlsxDocument.cs`, `PptxDocument.cs`, `PdfRenderer.cs`, `PdfPageText.cs`, `PdfEditDocument.cs`, `PdfAnnotations.cs`, `PdfSyntax.cs`, `PdfPageGeometry.cs`, `SiblingFiles.cs`, `Grepdesk.UI/Viewer/FileViewerWindow.axaml.cs`, `DocxEditor.cs`, `XlsxView.cs`, `PptxView.cs`, `PdfView.cs`, `PdfView.Editing.cs`, `PdfEditToolbar.cs` |
 | **Standalone CLI** | `Grepdesk.Cli/Program.cs`, `CliRunner.cs`, `Commands/*` |
 | **Platform Implementations** | `Grepdesk.UI/Helpers/PlatformShellFactory.cs`, `Grepdesk.Windows/*`, `Grepdesk.Linux/*`, `Grepdesk.MacOS/*` |
 | **Build & Packaging** | `Directory.Build.props`, `build.py`, `build.ps1`, `setup.iss` |

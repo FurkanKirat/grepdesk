@@ -100,7 +100,10 @@ public partial class FileViewerWindow : Window
     private bool _word;
     private bool _excel;
     private bool _powerPoint;
+    /// <summary>The file is a PDF: Edit switches to the PDF editor (annotations and page tools).</summary>
+    private bool _pdf;
     private DocxEditor? _docx;
+    private PdfEditDocument? _pdfEdit;
     private XlsxEditDocument? _xlsxEdit;
     private PptxEditDocument? _pptxEdit;
     private FileEncoding? _encoding;
@@ -126,7 +129,8 @@ public partial class FileViewerWindow : Window
         (_encoding is not null && (!Editor.Document.UndoStack.IsOriginalFile || _encodingChanged))
         || _docx?.IsDirty == true
         || _xlsxEdit?.IsDirty == true
-        || _pptxEdit?.IsDirty == true;
+        || _pptxEdit?.IsDirty == true
+        || _pdfEdit?.IsDirty == true;
 
     private bool IsEditing => EditToggle.IsVisible && EditToggle.IsChecked == true;
 
@@ -183,6 +187,12 @@ public partial class FileViewerWindow : Window
             {
                 SaveButton.IsVisible = IsEditing;
                 if (!_loading) await SwitchPowerPointEditingAsync(IsEditing);
+                return;
+            }
+            if (_pdf)
+            {
+                SaveButton.IsVisible = IsEditing;
+                if (!_loading) await SwitchPdfEditingAsync(IsEditing);
                 return;
             }
             Editor.IsReadOnly = !IsEditing;
@@ -329,7 +339,8 @@ public partial class FileViewerWindow : Window
                     await LoadImageAsync(path, kind, token);
                     break;
                 case ViewerKind.Pdf:
-                    await LoadPdfAsync(path, token);
+                    // A PDF opens to be read, even from Explorer; Edit is one click (Ctrl+E) away.
+                    await LoadPdfAsync(path, token, openForEditing: preserveState?.WasEditing ?? false);
                     break;
                 case ViewerKind.Video or ViewerKind.Audio:
                     await LoadMediaAsync(path, kind == ViewerKind.Video, token);
@@ -1011,6 +1022,7 @@ public partial class FileViewerWindow : Window
         var canSave = _docx is not null
             || (_xlsxEdit is not null && FilePath is not null)
             || (_pptxEdit is not null && FilePath is not null)
+            || (_pdfEdit is not null && FilePath is not null)
             || (FilePath is not null && _encoding is not null && IsEditing);
         if (!canSave || FilePath is not { } path) return false;
 
@@ -1083,6 +1095,32 @@ public partial class FileViewerWindow : Window
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException)
                 {
+                    ShowStatus(Loc.Get("ViewerSaveFailed", e.Message), ok: false);
+                    return false;
+                }
+            }
+            if (_pdfEdit is { } pdfEdit)
+            {
+                try
+                {
+                    // Off the UI thread: the edited file is built and written whole. Editing can go on meanwhile.
+                    await Task.Run(() => pdfEdit.Save(path));
+                    saved = true;
+                    SessionTrail.Note($"viewer: pdf saved, {pdfEdit.PageCount} pages");
+                    if (FilePath != path) return true;
+                    SetInfo(Loc.Get("ViewerPages", pdfEdit.PageCount), Format.Size(new FileInfo(path).Length));
+                    ShowStatus(Loc.Get("ViewerSaved"), ok: true);
+                    UpdateTitle();
+                    return true;
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    ShowStatus(Loc.Get("ViewerSaveFailed", e.Message), ok: false);
+                    return false;
+                }
+                catch (Exception e) when (e is not OutOfMemoryException)
+                {
+                    ErrorLog.Write(e, "pdf save");
                     ShowStatus(Loc.Get("ViewerSaveFailed", e.Message), ok: false);
                     return false;
                 }
@@ -1179,7 +1217,7 @@ public partial class FileViewerWindow : Window
         ShowBody(new ImageView(bitmap));
     }
 
-    private async Task LoadPdfAsync(string path, CancellationToken token)
+    private async Task LoadPdfAsync(string path, CancellationToken token, bool openForEditing = false, int startPage = 0)
     {
         PdfRenderer renderer;
         try
@@ -1199,7 +1237,101 @@ public partial class FileViewerWindow : Window
             return;
         }
         SetInfo(Loc.Get("ViewerPages", renderer.TotalPages), Format.Size(new FileInfo(path).Length));
-        ShowBody(new PdfView(renderer, _highlight, OcrEngine));
+        var view = new PdfView(renderer, _highlight, OcrEngine, startPage: startPage);
+        view.StatusRequested += ShowStatus;
+        ShowBody(view);
+
+        _pdf = true;
+        SetEditToggle(false);
+        EditToggle.IsVisible = true;
+        if (openForEditing) EditToggle.IsChecked = true;
+    }
+
+    /// <summary>From the pages to the PDF editor and back, on the same page. Leaving with changes asks to save them first.</summary>
+    private async Task SwitchPdfEditingAsync(bool editing)
+    {
+        if (FilePath is not { } path) return;
+        var token = _cts.Token;
+        var page = (_body as PdfView)?.CurrentPage ?? 0;
+
+        if (!editing)
+        {
+            if (_pdfEdit is { IsDirty: true } && !await ConfirmLeaveAsync())
+            {
+                SetEditToggle(true);
+                return;
+            }
+            DisposeBody();
+            ShowMessage(Loc.Get("PreviewLoading"));
+            var readSnapshot = await Task.Run(() => FileSnapshot.Capture(path, computeHash: true), token);
+            if (token.IsCancellationRequested || FilePath != path) return;
+            await LoadPdfAsync(path, token, openForEditing: false, startPage: page);
+            if (!token.IsCancellationRequested && FilePath == path)
+                StartChangeTracker(path, readSnapshot);
+            UpdateTitle();
+            return;
+        }
+
+        FileSnapshot editSnapshot;
+        PdfEditDocument document;
+        PdfRenderer renderer;
+        try
+        {
+            (editSnapshot, document, renderer) = await Task.Run(() =>
+            {
+                var snap = FileSnapshot.Capture(path, computeHash: true);
+                var opened = PdfEditDocument.Open(path, token);
+                try
+                {
+                    return (snap, opened, PdfRenderer.Open(path, token));
+                }
+                catch
+                {
+                    opened.Dispose();
+                    throw;
+                }
+            }, token);
+        }
+        catch (PdfEditException e)
+        {
+            SessionTrail.Note($"viewer: pdf edit refused ({e.Problem})");
+            if (e.Problem == PdfEditProblem.Damaged) ErrorLog.Write("pdf editor", e.ToString());
+            if (FilePath == path) ShowStatus(PdfView.ProblemText(e), ok: false);
+            SetEditToggle(false);
+            return;
+        }
+        catch (Exception e) when (e is not (OperationCanceledException or OutOfMemoryException))
+        {
+            ErrorLog.Write("pdf editor", e.ToString());
+            if (FilePath == path) ShowStatus(Loc.Get("DocxEditFailed", e.Message), ok: false);
+            SetEditToggle(false);
+            return;
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
+        if (token.IsCancellationRequested || FilePath != path || !IsEditing)
+        {
+            renderer.Dispose();
+            document.Dispose();
+            return;
+        }
+
+        DisposeBody();
+        var view = new PdfView(renderer, _highlight, OcrEngine, document, page) { FilePath = path };
+        view.StatusRequested += ShowStatus;
+        view.Changed += () =>
+        {
+            UpdateTitle();
+            ScheduleBodyFindRefresh();
+        };
+        ShowBody(view);
+        _pdfEdit = document;
+        SaveButton.IsVisible = true;
+        StartChangeTracker(path, editSnapshot);
+        UpdateTitle();
     }
 
     private async Task LoadMediaAsync(string path, bool video, CancellationToken token)
@@ -1283,6 +1415,7 @@ public partial class FileViewerWindow : Window
         _docx = null;
         _xlsxEdit = null;
         _pptxEdit = null;
+        _pdfEdit = null;
         BodyHost.Content = null;
         BodyHost.IsVisible = false;
         _body?.Dispose();
@@ -1465,6 +1598,7 @@ public partial class FileViewerWindow : Window
         _word = false;
         _excel = false;
         _powerPoint = false;
+        _pdf = false;
         _structureTimer.Stop();
         _findTimer.Stop();
         _findCts?.Cancel();

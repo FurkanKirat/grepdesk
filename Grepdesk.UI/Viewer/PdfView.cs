@@ -19,8 +19,9 @@ namespace Grepdesk.UI.Viewer;
 /// PDF pages one under the other, fitted to the window's width until the user
 /// zooms. Every page gets a placeholder of its size up front, but only the
 /// pages on screen (and their neighbours) are drawn and kept in memory.
+/// Given a <see cref="PdfEditDocument"/>, it is the PDF editor too (see PdfView.Editing.cs).
 /// </summary>
-internal sealed class PdfView : DockPanel, ISearchableViewerBody
+internal sealed partial class PdfView : DockPanel, ISearchableViewerBody
 {
     private const double PointsToDips = 96.0 / 72.0;
     private const double PageGap = 12, SideMargin = 24;
@@ -42,12 +43,13 @@ internal sealed class PdfView : DockPanel, ISearchableViewerBody
 
     private static LocalizationService Loc => LocalizationService.Instance;
 
-    private readonly PdfRenderer _renderer;
+    /// <summary>Replaced in the editor whenever an edit changes what the pages look like.</summary>
+    private PdfRenderer _renderer;
     private readonly IOcrEngine? _ocr;
     private readonly ScrollViewer _scroll;
     private readonly StackPanel _pages = new() { Spacing = PageGap, Margin = new Thickness(SideMargin, PageGap) };
-    private readonly Image[] _images;
-    private readonly double[] _renderedZoom;
+    private Image[] _images = [];
+    private double[] _renderedZoom = [];
     private readonly TextBlock _pageText;
     private readonly TextBlock _ocrStatusText;
     private readonly TextBlock _zoomText;
@@ -70,8 +72,11 @@ internal sealed class PdfView : DockPanel, ISearchableViewerBody
     private static readonly Cursor TextCursor = new(StandardCursorType.Ibeam);
 
     /// <summary>Each page's characters, loaded with its bitmap and dropped with it once far away.</summary>
-    private readonly PdfPageText?[] _texts;
-    private readonly PdfSelectionLayer[] _layers;
+    private PdfPageText?[] _texts = [];
+    private PdfSelectionLayer[] _layers = [];
+
+    /// <summary>Page to bring into view once the next layout is done (after zooming or a page edit).</summary>
+    private int? _pendingScrollPage;
 
     /// <summary>Where the selection started and where it reaches now, as (page, caret position).</summary>
     private (int Page, int Caret) _anchor, _focus;
@@ -90,37 +95,38 @@ internal sealed class PdfView : DockPanel, ISearchableViewerBody
 
     public string? InitialSearchQuery => _initialHighlight;
 
-    public PdfView(PdfRenderer renderer, string? highlight = null, IOcrEngine? ocr = null)
+    /// <param name="edit">Makes the view the PDF editor for this document, which it then owns.</param>
+    /// <param name="startPage">Page to scroll to once the view is laid out.</param>
+    public PdfView(PdfRenderer renderer, string? highlight = null, IOcrEngine? ocr = null,
+        PdfEditDocument? edit = null, int startPage = 0)
     {
         _renderer = renderer;
         _ocr = ocr;
+        _edit = edit;
         _initialHighlight = string.IsNullOrEmpty(highlight) ? null : highlight;
+        BuildPages();
         var count = renderer.PageSizes.Count;
-        _images = new Image[count];
-        _renderedZoom = new double[count];
-        _texts = new PdfPageText?[count];
-        _layers = new PdfSelectionLayer[count];
-
-        for (var i = 0; i < count; i++)
+        if (startPage > 0 && startPage < count)
         {
-            _images[i] = new Image { Stretch = Stretch.Fill };
-            RenderOptions.SetBitmapInterpolationMode(_images[i], BitmapInterpolationMode.HighQuality);
-            _layers[i] = new PdfSelectionLayer(renderer.PageSizes[i].Width, renderer.PageSizes[i].Height);
-            _pages.Children.Add(new Border
-            {
-                Background = Brushes.White,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                BoxShadow = BoxShadows.Parse("0 2 8 0 #66000000"),
-                Child = new Panel { Children = { _images[i], _layers[i] } },
-            });
+            _pendingScrollPage = startPage;
+            _currentPage = startPage;
         }
 
         // Transparent, so a drag can also start in the margins and the gaps between pages.
         _pages.Background = Brushes.Transparent;
         _pages.PointerPressed += OnPagesPressed;
         _pages.PointerMoved += OnPagesMoved;
-        _pages.PointerReleased += (_, _) => _dragging = false;
-        _pages.PointerCaptureLost += (_, _) => _dragging = false;
+        _pages.PointerReleased += (_, e) =>
+        {
+            var wasDragging = _dragging;
+            _dragging = false;
+            if (_edit is not null) OnEditReleased(e, wasDragging);
+        };
+        _pages.PointerCaptureLost += (_, _) =>
+        {
+            _dragging = false;
+            if (_edit is not null) CommitStroke();
+        };
         _pages.ContextMenu = BuildContextMenu();
         AddHandler(KeyDownEvent, OnSelectionKey);
 
@@ -167,6 +173,7 @@ internal sealed class PdfView : DockPanel, ISearchableViewerBody
         SetDock(left, Dock.Left);
 
         Children.Add(ViewerBar.Create(bar));
+        if (edit is not null) Children.Add(CreateEditing());
         Children.Add(_scroll);
 
         if (_initialHighlight is not null)
@@ -174,6 +181,35 @@ internal sealed class PdfView : DockPanel, ISearchableViewerBody
     }
 
     public void FocusContent() => _scroll.Focus();
+
+    /// <summary>One placeholder per page, sized by <see cref="ApplyZoom"/>; bitmaps come as pages scroll into view.</summary>
+    private void BuildPages()
+    {
+        var sizes = _renderer.PageSizes;
+        var count = sizes.Count;
+        _images = new Image[count];
+        _renderedZoom = new double[count];
+        _texts = new PdfPageText?[count];
+        _layers = new PdfSelectionLayer[count];
+        _wanted = [];
+        _pages.Children.Clear();
+
+        for (var i = 0; i < count; i++)
+        {
+            _images[i] = new Image { Stretch = Stretch.Fill };
+            RenderOptions.SetBitmapInterpolationMode(_images[i], BitmapInterpolationMode.HighQuality);
+            _layers[i] = new PdfSelectionLayer(sizes[i].Width, sizes[i].Height);
+            _pages.Children.Add(new Border
+            {
+                Background = Brushes.White,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                BoxShadow = PageShadow,
+                Child = new Panel { Children = { _images[i], _layers[i] } },
+            });
+        }
+    }
+
+    private static readonly BoxShadows PageShadow = BoxShadows.Parse("0 2 8 0 #66000000");
 
     private void SetZoom(double zoom)
     {
@@ -186,6 +222,7 @@ internal sealed class PdfView : DockPanel, ISearchableViewerBody
     {
         var sizes = _renderer.PageSizes;
         if (sizes.Count == 0) return;
+        CommitTyping(); // a text box placed at the old zoom would land elsewhere
 
         if (_fit)
         {
@@ -220,6 +257,13 @@ internal sealed class PdfView : DockPanel, ISearchableViewerBody
                 ScrollToMatch(pending);
                 return;
             }
+            if (_pendingScrollPage is { } page && page >= 0 && page < _pages.Children.Count && _pages.Children[page].Bounds.Height > 0)
+            {
+                _pendingScrollPage = null;
+                _scroll.Offset = _scroll.Offset.WithY(Math.Max(0, _pages.Children[page].Bounds.Y + _pages.Margin.Top - PageGap));
+                OnScrolled();
+                return;
+            }
             if (oldHeight > 0) _scroll.Offset = _scroll.Offset.WithY(anchor * _pages.Bounds.Height);
             OnScrolled();
         }, DispatcherPriority.Loaded);
@@ -246,7 +290,8 @@ internal sealed class PdfView : DockPanel, ISearchableViewerBody
     {
         if (_disposed || _images.Length == 0) return;
         var (first, last) = VisiblePages();
-        _pageText.Text = Loc.Get("ViewerPage", first + 1, _images.Length);
+        if (_edit is not null) TrackCurrentPage(first, last);
+        _pageText.Text = Loc.Get("ViewerPage", (_edit is not null ? _currentPage : first) + 1, _images.Length);
         var renderScaling = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1;
         var around = PagesAround(first, last, renderScaling);
 
@@ -293,8 +338,9 @@ internal sealed class PdfView : DockPanel, ISearchableViewerBody
         {
             while (!_disposed && NextWanted() is { } index)
             {
+                var renderer = _renderer;
                 var zoom = _wantedZoom;
-                var (width, height) = _renderer.PageSizes[index];
+                var (width, height) = renderer.PageSizes[index];
                 var scale = zoom * PointsToDips * _wantedScaling;
                 scale = Math.Min(scale, Math.Sqrt(MaxPagePixels / Math.Max(1, width * height)));
 
@@ -305,7 +351,7 @@ internal sealed class PdfView : DockPanel, ISearchableViewerBody
                 try
                 {
                     (bitmap, text) = await Task.Run(() =>
-                        (ToBitmap(_renderer.Render(index, scale)), needText ? LoadFastText(index) : null));
+                        (ToBitmap(renderer.Render(index, scale)), needText ? LoadFastText(renderer, index) : null));
                 }
                 catch (Exception e)
                 {
@@ -313,13 +359,14 @@ internal sealed class PdfView : DockPanel, ISearchableViewerBody
                     // until the zoom changes, instead of being retried on every scroll.
                     ErrorLog.Write(e, $"pdf render, page {index + 1} at {scale:0.##} px/pt");
                     SessionTrail.Note($"pdf: page {index + 1} failed: {e.GetType().Name}");
+                    if (!ReferenceEquals(renderer, _renderer)) continue;
                     _renderedZoom[index] = zoom;
                     if (e is OutOfMemoryException) return;
                     continue;
                 }
 
-                // Zoomed or scrolled away meanwhile: drawn for nothing.
-                if (_disposed || zoom != _wantedZoom || !_wanted.Contains(index))
+                // Zoomed, scrolled away or edited meanwhile: drawn for nothing.
+                if (_disposed || !ReferenceEquals(renderer, _renderer) || zoom != _wantedZoom || !_wanted.Contains(index))
                 {
                     bitmap?.Dispose();
                     continue;
@@ -327,6 +374,7 @@ internal sealed class PdfView : DockPanel, ISearchableViewerBody
                 Release(index);
                 _images[index].Source = bitmap;
                 _renderedZoom[index] = zoom;
+                OnPageDrawn(index);
                 if (text is not null && _texts[index] is null)
                 {
                     _texts[index] = text;
@@ -381,18 +429,18 @@ internal sealed class PdfView : DockPanel, ISearchableViewerBody
     // =====================================================================
 
     /// <summary>Reads a page's fast text (cached OCR or native PDFium characters).</summary>
-    private PdfPageText? LoadFastText(int index)
+    private PdfPageText? LoadFastText(PdfRenderer renderer, int index)
     {
-        if (_ocrCache.TryGetValue(index, out var cached))
+        if (ReferenceEquals(renderer, _renderer) && _ocrCache.TryGetValue(index, out var cached))
             return cached;
-        return LoadNativeText(index);
+        return LoadNativeText(renderer, index);
     }
 
-    private PdfPageText? LoadNativeText(int index)
+    private static PdfPageText? LoadNativeText(PdfRenderer renderer, int index)
     {
         try
         {
-            return _renderer.GetText(index);
+            return renderer.GetText(index);
         }
         catch (Exception e)
         {
@@ -401,12 +449,13 @@ internal sealed class PdfView : DockPanel, ISearchableViewerBody
         }
     }
 
-    private PdfPageText? GetPageTextForOperation(int index, CancellationToken ct)
+    private PdfPageText? GetPageTextForOperation(PdfRenderer renderer, int index, CancellationToken ct)
     {
+        if (!ReferenceEquals(renderer, _renderer)) return LoadNativeText(renderer, index);
         if (_ocrCache.TryGetValue(index, out var cached))
             return cached;
 
-        var native = LoadNativeText(index);
+        var native = LoadNativeText(renderer, index);
         if (native is null || OcrPdfText.HasMeaningfulText(native))
             return native;
 
@@ -417,12 +466,12 @@ internal sealed class PdfView : DockPanel, ISearchableViewerBody
         Dispatcher.UIThread.Post(() => UpdateOcrStatus());
         try
         {
-            var recognized = OcrPageAsync(index, ct).GetAwaiter().GetResult();
+            var recognized = OcrPageAsync(renderer, index, ct).GetAwaiter().GetResult();
             if (OcrPdfText.HasMeaningfulText(recognized))
             {
                 Dispatcher.UIThread.Post(() =>
                 {
-                    if (_disposed) return;
+                    if (_disposed || !ReferenceEquals(renderer, _renderer)) return;
                     if (_texts[index] is not null && !OcrPdfText.HasMeaningfulText(_texts[index]))
                     {
                         _texts[index] = recognized;
@@ -463,12 +512,13 @@ internal sealed class PdfView : DockPanel, ISearchableViewerBody
         {
             while (!_disposed && NextWantedForOcr() is { } index)
             {
+                var renderer = _renderer;
                 Interlocked.Increment(ref _ocrActiveCount);
                 UpdateOcrStatus();
                 PdfPageText recognized;
                 try
                 {
-                    recognized = await OcrPageAsync(index, _disposeCts.Token);
+                    recognized = await OcrPageAsync(renderer, index, _disposeCts.Token);
                 }
                 catch (OperationCanceledException)
                 {
@@ -481,6 +531,7 @@ internal sealed class PdfView : DockPanel, ISearchableViewerBody
                 }
 
                 if (_disposed) break;
+                if (!ReferenceEquals(renderer, _renderer)) continue;
                 if (OcrPdfText.HasMeaningfulText(recognized) && _texts[index] is not null)
                 {
                     _texts[index] = recognized;
@@ -495,27 +546,29 @@ internal sealed class PdfView : DockPanel, ISearchableViewerBody
         }
     }
 
-    private async Task<PdfPageText> OcrPageAsync(int index, CancellationToken ct)
+    private async Task<PdfPageText> OcrPageAsync(PdfRenderer renderer, int index, CancellationToken ct)
     {
-        if (_ocrCache.TryGetValue(index, out var cached))
+        // Results are cached by page number, which only holds for the pages this renderer shows.
+        bool Current() => ReferenceEquals(renderer, _renderer);
+        if (Current() && _ocrCache.TryGetValue(index, out var cached))
             return cached;
-        if (_ocrDone.ContainsKey(index) || _ocr is not { IsAvailable: true })
+        if ((Current() && _ocrDone.ContainsKey(index)) || _ocr is not { IsAvailable: true })
             return PdfPageText.Empty;
 
         try
         {
-            var (pageWidth, pageHeight) = _renderer.PageSizes[index];
+            var (pageWidth, pageHeight) = renderer.PageSizes[index];
             var scale = OcrPdfText.OcrScaleForPage(pageWidth, pageHeight, _ocr.MaxImageDimension);
 
             var rendered = await Task.Run(() =>
             {
                 ct.ThrowIfCancellationRequested();
-                return _renderer.Render(index, scale);
+                return renderer.Render(index, scale);
             }, ct);
 
             if (rendered is null)
             {
-                _ocrDone[index] = 1;
+                if (Current()) _ocrDone[index] = 1;
                 return PdfPageText.Empty;
             }
 
@@ -528,8 +581,11 @@ internal sealed class PdfView : DockPanel, ISearchableViewerBody
             var result = await _ocr.RecognizeAsync(ocrImage, ct);
             var pageText = OcrPdfText.ToPdfPageText(result, ocrImage.Width, ocrImage.Height, pageWidth, pageHeight);
 
-            _ocrCache[index] = pageText;
-            _ocrDone[index] = 1;
+            if (Current())
+            {
+                _ocrCache[index] = pageText;
+                _ocrDone[index] = 1;
+            }
             SessionTrail.Note($"pdf: ocr page {index + 1} ({pageText.Length} chars)");
             return pageText;
         }
@@ -540,7 +596,7 @@ internal sealed class PdfView : DockPanel, ISearchableViewerBody
         catch (Exception e)
         {
             ErrorLog.Write(e, $"pdf ocr, page {index + 1}");
-            _ocrDone[index] = 1;
+            if (Current()) _ocrDone[index] = 1;
             return PdfPageText.Empty;
         }
     }
@@ -599,6 +655,7 @@ internal sealed class PdfView : DockPanel, ISearchableViewerBody
     {
         var point = e.GetCurrentPoint(_pages);
         if (!point.Properties.IsLeftButtonPressed) return; // a right click keeps the selection for the menu
+        if (_edit is not null && OnEditPressed(e, point.Position)) return;
         _scroll.Focus();
 
         if (PageAt(point.Position, nearest: false) is not { } hit || _texts[hit.Page] is not { } text)
@@ -629,6 +686,7 @@ internal sealed class PdfView : DockPanel, ISearchableViewerBody
     private void OnPagesMoved(object? sender, PointerEventArgs e)
     {
         var position = e.GetPosition(_pages);
+        if (_edit is not null && OnEditMoved(e, position)) return;
         if (!_dragging)
         {
             var overText = PageAt(position, nearest: false) is { } over &&
@@ -676,6 +734,7 @@ internal sealed class PdfView : DockPanel, ISearchableViewerBody
         if (!HasSelection) return;
         var (start, end) = Ordered();
         var known = _texts[start.Page..(end.Page + 1)];
+        var renderer = _renderer;
         try
         {
             // Pages scrolled far away gave their text back; read them again off the UI thread.
@@ -686,7 +745,7 @@ internal sealed class PdfView : DockPanel, ISearchableViewerBody
                 {
                     var text = known[page - start.Page];
                     if (text is null || (!OcrPdfText.HasMeaningfulText(text) && _ocr is { IsAvailable: true } && !_ocrDone.ContainsKey(page)))
-                        text = GetPageTextForOperation(page, _disposeCts.Token);
+                        text = GetPageTextForOperation(renderer, page, _disposeCts.Token);
                     if (text is null) break; // closed meanwhile
                     if (page > start.Page && sb.Length > 0 && sb[^1] != '\n') sb.AppendLine();
                     text.AppendText(sb, page == start.Page ? start.Caret : 0, page == end.Page ? end.Caret : int.MaxValue);
@@ -705,6 +764,7 @@ internal sealed class PdfView : DockPanel, ISearchableViewerBody
 
     private void OnSelectionKey(object? sender, KeyEventArgs e)
     {
+        if (_edit is not null && OnEditKey(e)) return;
         var cmdMod = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
         if (e.KeyModifiers != cmdMod) return;
         switch (e.Key)
@@ -728,7 +788,12 @@ internal sealed class PdfView : DockPanel, ISearchableViewerBody
         copy.Click += (_, _) => _ = CopyAsync();
         selectAll.Click += (_, _) => SelectAll();
         var menu = new ContextMenu { Items = { copy, selectAll } };
-        menu.Opening += (_, _) => copy.IsEnabled = HasSelection;
+        if (_edit is not null) AddEditMenuItems(menu);
+        menu.Opening += (_, _) =>
+        {
+            copy.IsEnabled = HasSelection;
+            if (_edit is not null) UpdateEditMenuItems(menu);
+        };
         return menu;
     }
 
@@ -749,11 +814,12 @@ internal sealed class PdfView : DockPanel, ISearchableViewerBody
 
         var known = (PdfPageText?[])_texts.Clone();
         var pageCount = _images.Length;
+        var renderer = _renderer;
         List<PdfSearchMatch> matches;
         try
         {
             matches = await Task.Run(() =>
-                DocumentSearch.SearchPdf(pageCount, i => known[i] is { } t && OcrPdfText.HasMeaningfulText(t) ? t : GetPageTextForOperation(i, ct), prepared, CodeEditorSearch.DefaultMaxMatches, ct), ct);
+                DocumentSearch.SearchPdf(pageCount, i => known[i] is { } t && OcrPdfText.HasMeaningfulText(t) ? t : GetPageTextForOperation(renderer, i, ct), prepared, CodeEditorSearch.DefaultMaxMatches, ct), ct);
         }
         catch (OperationCanceledException)
         {
@@ -765,7 +831,7 @@ internal sealed class PdfView : DockPanel, ISearchableViewerBody
             return;
         }
 
-        if (_disposed || ct.IsCancellationRequested || _interactiveSearchActive)
+        if (_disposed || ct.IsCancellationRequested || _interactiveSearchActive || !ReferenceEquals(renderer, _renderer))
             return;
 
         _initialMatches = matches;
@@ -792,11 +858,12 @@ internal sealed class PdfView : DockPanel, ISearchableViewerBody
 
         var known = (PdfPageText?[])_texts.Clone();
         var pageCount = _images.Length;
+        var renderer = _renderer;
         var matches = await Task.Run(() =>
-            DocumentSearch.SearchPdf(pageCount, i => known[i] is { } t && OcrPdfText.HasMeaningfulText(t) ? t : GetPageTextForOperation(i, ct), prepared, CodeEditorSearch.DefaultMaxMatches, ct), ct);
+            DocumentSearch.SearchPdf(pageCount, i => known[i] is { } t && OcrPdfText.HasMeaningfulText(t) ? t : GetPageTextForOperation(renderer, i, ct), prepared, CodeEditorSearch.DefaultMaxMatches, ct), ct);
 
         ct.ThrowIfCancellationRequested();
-        if (_disposed)
+        if (_disposed || !ReferenceEquals(renderer, _renderer))
             return new ViewerSearchResult(ValidRegex: true, MatchCount: 0, ActiveIndex: -1);
 
         int activeIndex;
@@ -946,5 +1013,6 @@ internal sealed class PdfView : DockPanel, ISearchableViewerBody
         _initialSearchCts?.Dispose();
         for (var i = 0; i < _images.Length; i++) Release(i);
         _renderer.Dispose();
+        _edit?.Dispose();
     }
 }
