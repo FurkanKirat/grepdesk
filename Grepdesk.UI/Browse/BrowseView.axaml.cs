@@ -8,6 +8,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Grepdesk.Core;
 using Grepdesk.Core.Browse;
+using Grepdesk.Core.Developer;
 using Grepdesk.Core.Editor;
 using Grepdesk.Core.Transfer;
 using Grepdesk.UI.Helpers;
@@ -46,6 +47,7 @@ public partial class BrowseView : UserControl
     private double _sizeCalcFraction;
     private FolderSort _sort = new(Settings.BrowseSortColumn, Settings.BrowseSortDescending);
     private CancellationTokenSource _loadCts = new();
+    private CancellationTokenSource _gitBadgeCts = new();
     private FileSystemWatcher? _watcher;
     private HashSet<string> _cutPaths = new(PathUtil.Comparer);
 
@@ -190,6 +192,19 @@ public partial class BrowseView : UserControl
         Preview.IsVisible = showPreview;
     }
 
+    public void RefreshDeveloperMode()
+    {
+        if (!Settings.DeveloperMode)
+        {
+            _gitBadgeCts.Cancel();
+            GitBadge.IsVisible = false;
+            return;
+        }
+
+        if (CurrentFolder is { } folder)
+            _ = UpdateGitBadgeAsync(folder);
+    }
+
     public void ApplyLanguage()
     {
         ToolTip.SetTip(BackButton, Loc.Get("BrowseBack"));
@@ -297,6 +312,7 @@ public partial class BrowseView : UserControl
         UpdateNavigationButtons();
         ShowCrumbs(folder);
         SelectPlace(folder);
+        _ = UpdateGitBadgeAsync(folder);
 
         var showHidden = Settings.ShowHiddenFiles;
         FolderContents contents;
@@ -2040,5 +2056,49 @@ public partial class BrowseView : UserControl
         var prefix = Loc.Get(failureKey, args);
         var message = failed.Exception is not null ? $"{prefix}: {failed.Exception.Message}" : $"{prefix} ({failed.Status})";
         SetMessage(() => message);
+    }
+
+    private async Task UpdateGitBadgeAsync(string folder)
+    {
+        await _gitBadgeCts.CancelAsync();
+        _gitBadgeCts = new CancellationTokenSource();
+        var ct = _gitBadgeCts.Token;
+
+        if (!Settings.DeveloperMode || folder == ThisPc || ZipBrowsePath.IsZipPath(folder) || !Directory.Exists(folder))
+        {
+            GitBadge.IsVisible = false;
+            return;
+        }
+
+        try
+        {
+            var info = await Task.Run(() =>
+            {
+                ct.ThrowIfCancellationRequested();
+                var root = GitMetadataReader.FindRepoRoot(folder);
+                return root is null ? null : GitMetadataReader.ReadRepository(root);
+            }, ct);
+
+            if (ct.IsCancellationRequested) return;
+
+            if (info is null)
+            {
+                GitBadge.IsVisible = false;
+                return;
+            }
+
+            var branchText = info.IsDetachedHead ? $"HEAD@{info.Branch}" : info.Branch;
+            GitBadgeText.Text = $"git: {branchText}";
+            var tip = info.RemoteUrl is not null
+                ? $"{info.RootPath}\n{info.RemoteUrl}"
+                : info.RootPath;
+            ToolTip.SetTip(GitBadge, tip);
+            GitBadge.IsVisible = true;
+        }
+        catch (OperationCanceledException) { }
+        catch
+        {
+            GitBadge.IsVisible = false;
+        }
     }
 }

@@ -6,6 +6,7 @@
         xmlns:organize="using:Grepdesk.UI.Organize"
         xmlns:programs="using:Grepdesk.UI.Programs"
         xmlns:sysinfo="using:Grepdesk.UI.SystemInfo"
+        xmlns:dev="using:Grepdesk.UI.Developer"
         xmlns:browse="using:Grepdesk.UI.Browse"
         x:Class="Grepdesk.UI.MainWindow"
         Title="Grepdesk"
@@ -339,6 +340,12 @@
                             <TextBlock x:Name="NavSystemInfoText" Classes="navText" Text="System Info"/>
                         </StackPanel>
                     </ListBoxItem>
+                    <ListBoxItem x:Name="NavDeveloperItem">
+                        <StackPanel Orientation="Horizontal">
+                            <PathIcon Classes="navIcon" Data="{StaticResource IconCode}"/>
+                            <TextBlock x:Name="NavDeveloperText" Classes="navText" Text="Developer"/>
+                        </StackPanel>
+                    </ListBoxItem>
                 </ListBox>
             </DockPanel>
         </Border>
@@ -477,6 +484,9 @@
             <!-- ==================== PAGE : SYSTEM INFO ==================== -->
             <sysinfo:SystemInfoView x:Name="SystemInfoPage" IsVisible="False"/>
 
+            <!-- ==================== PAGE : DEVELOPER ==================== -->
+            <dev:DeveloperView x:Name="DeveloperPage" IsVisible="False"/>
+
             <!-- ===================== PAGE : SETTINGS ===================== -->
             <ScrollViewer x:Name="SettingsPage" IsVisible="False">
                 <StackPanel Spacing="14" MaxWidth="720" HorizontalAlignment="Left">
@@ -504,6 +514,10 @@
                             <StackPanel>
                                 <CheckBox x:Name="ShowPreviewCheckBox"/>
                                 <TextBlock x:Name="ShowPreviewHint" Classes="hint" Margin="28,-4,0,0"/>
+                            </StackPanel>
+                            <StackPanel>
+                                <CheckBox x:Name="DeveloperModeCheckBox"/>
+                                <TextBlock x:Name="DeveloperModeHint" Classes="hint" Margin="28,-4,0,0"/>
                             </StackPanel>
                         </StackPanel>
                     </Border>

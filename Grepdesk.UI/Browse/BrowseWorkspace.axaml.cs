@@ -130,6 +130,12 @@ public partial class BrowseWorkspace : UserControl
         RightPane.ApplyLanguage();
     }
 
+    public void RefreshDeveloperMode()
+    {
+        LeftPane.RefreshDeveloperMode();
+        RightPane.RefreshDeveloperMode();
+    }
+
     public void FocusList(bool selectFirst = false) => ActiveView?.FocusList(selectFirst);
     public void FocusFilter() => ActiveView?.FocusFilter();
 

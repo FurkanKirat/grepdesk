@@ -26,6 +26,12 @@ internal sealed class AppSettings
 
     public bool ShowPreview { get; set; } = true;
 
+    /// <summary>Shows the Developer sidebar page and developer badges/actions in Files.</summary>
+    public bool DeveloperMode { get; set; } = true;
+
+    /// <summary>Saved root folders for the Developer → Repositories scanner.</summary>
+    public List<string> DeveloperRepoRoots { get; set; } = [];
+
     /// <summary>The folder browser lists hidden and system files too.</summary>
     public bool ShowHiddenFiles { get; set; }
 

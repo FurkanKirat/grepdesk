@@ -71,6 +71,12 @@ public partial class BrowsePane : UserControl
         RebuildTabStrip();
     }
 
+    public void RefreshDeveloperMode()
+    {
+        foreach (var tab in _tabs)
+            tab.RefreshDeveloperMode();
+    }
+
     public void SetChrome(bool showPlaces, bool showPreview, bool showActiveHighlight)
     {
         _showPlaces = showPlaces;

@@ -70,13 +70,13 @@ public static class ZipCompressor
     }
 
     public static async Task CompressAsync(IReadOnlyList<string> paths, string archivePath, CompressionLevel level,
-        JobContext ctx, int workerCount)
+        JobContext ctx, int workerCount, Func<string, bool>? shouldExclude = null)
     {
         archivePath = Path.GetFullPath(archivePath);
         var partialPath = archivePath + ".partial";
         var tempFiles = new ConcurrentBag<string>();
 
-        var (items, emptyDirectories) = Plan(paths, archivePath, ctx);
+        var (items, emptyDirectories) = Plan(paths, archivePath, ctx, shouldExclude);
         ctx.Progress.MarkTotalFinal();
 
         // Writer failure (disk full…) must also stop the workers, or they
@@ -138,7 +138,7 @@ public static class ZipCompressor
     // ---------------------------------------------------------------- plan
 
     private static (Item[] Files, List<(string Name, DateTime LastWrite)> EmptyDirectories) Plan(
-        IReadOnlyList<string> paths, string archivePath, JobContext ctx)
+        IReadOnlyList<string> paths, string archivePath, JobContext ctx, Func<string, bool>? shouldExclude)
     {
         var baseFolder = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(paths[0])))!;
         var files = new List<Item>();
@@ -191,6 +191,9 @@ public static class ZipCompressor
 
                 foreach (var entry in entries)
                 {
+                    if (shouldExclude is not null && shouldExclude(entry.FullName))
+                        continue;
+
                     switch (entry)
                     {
                         case DirectoryInfo sub when sub.LinkTarget is not null:

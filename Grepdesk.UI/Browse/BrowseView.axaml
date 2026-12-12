@@ -334,6 +334,10 @@
         <!-- ===== Status line ===== -->
         <DockPanel x:Name="StatusBar" DockPanel.Dock="Bottom" Margin="2,8,2,0" Background="Transparent">
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" Margin="12,0,0,0" VerticalAlignment="Center">
+                <Border x:Name="GitBadge" Background="#1f2b45" BorderBrush="#89b4fa" BorderThickness="1" CornerRadius="4"
+                        Padding="7,2" IsVisible="False" VerticalAlignment="Center">
+                    <TextBlock x:Name="GitBadgeText" Foreground="#89b4fa" FontSize="11" FontWeight="Medium"/>
+                </Border>
                 <Button x:Name="CalculateSizesButton" Classes="crumb" Background="#313244" Padding="8,2" FontSize="12" IsVisible="False"/>
                 <TextBlock x:Name="TotalSizeText" Classes="label" VerticalAlignment="Center"/>
             </StackPanel>

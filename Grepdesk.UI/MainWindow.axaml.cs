@@ -32,6 +32,7 @@ public partial class MainWindow : Window
     // Sidebar order (FeatureNav); Ctrl+1… follow it.
     private const int PageNameSearch = 1;
     private const int PageOrganize = 5;
+    private const int PageDeveloper = 8;
 
     // Below this width the preview panel would squeeze the result list too much.
     private const double MinWidthForPreview = 760;
@@ -127,6 +128,7 @@ public partial class MainWindow : Window
         InitKeyboard();
         InitDragAndDrop();
         InitDiskPage();
+        InitDeveloperPage();
         InitBrowsePage(startFolder);
         InitLanguageSetting();
         InitExplorerMenuSettings();
@@ -155,7 +157,7 @@ public partial class MainWindow : Window
     /// </summary>
     private void InitNavigation()
     {
-        Control[] featurePages = [BrowsePage, NameSearchPage, ContentSearchPage, DiskPage, CleanupPage, OrganizePage, ProgramsPage, SystemInfoPage];
+        Control[] featurePages = [BrowsePage, NameSearchPage, ContentSearchPage, DiskPage, CleanupPage, OrganizePage, ProgramsPage, SystemInfoPage, DeveloperPage];
 
         FeatureNav.SelectionChanged += (_, _) =>
         {
@@ -184,6 +186,7 @@ public partial class MainWindow : Window
         OrganizePage.IsVisible = page == OrganizePage;
         ProgramsPage.IsVisible = page == ProgramsPage;
         SystemInfoPage.IsVisible = page == SystemInfoPage;
+        DeveloperPage.IsVisible = page == DeveloperPage;
         SettingsPage.IsVisible = page == SettingsPage;
 
         if (page == BrowsePage) Dispatcher.UIThread.Post(() => BrowsePage.FocusList(selectFirst: false), DispatcherPriority.Loaded);
@@ -202,6 +205,7 @@ public partial class MainWindow : Window
         }
         else if (page == ProgramsPage) _ = ProgramsPage.OnShownAsync();
         else if (page == SystemInfoPage) _ = SystemInfoPage.OnShownAsync();
+        else if (page == DeveloperPage) _ = DeveloperPage.OnShownAsync();
     }
 
     /// <summary>
@@ -220,6 +224,7 @@ public partial class MainWindow : Window
         : DiskPage.IsVisible ? DiskPage.StatusLine
         : ProgramsPage.IsVisible ? ProgramsPage.StatusLine
         : SystemInfoPage.IsVisible ? SystemInfoPage.StatusLine
+        : DeveloperPage.IsVisible ? DeveloperPage.StatusLine
         : StatusText;
 
     private void InitLanguageSetting()
@@ -256,6 +261,7 @@ public partial class MainWindow : Window
             NavOrganizeText.Text = Loc.Get("OrganizeTab");
             NavProgramsText.Text = Loc.Get("ProgramsTab");
             NavSystemInfoText.Text = Loc.Get("SystemInfoTab");
+            NavDeveloperText.Text = Loc.Get("DevTab");
             NavSettingsText.Text = SettingsTitle.Text = Loc.Get("SettingsTab");
             NameSearchSubtitle.Text = Loc.Get("NameSearchSubtitle");
             ContentSearchSubtitle.Text = Loc.Get("ContentSearchSubtitle");
@@ -333,6 +339,8 @@ public partial class MainWindow : Window
             DisplayHeader.Text = Loc.Get("DisplayHeader");
             ShowPreviewCheckBox.Content = Loc.Get("ShowPreview");
             ShowPreviewHint.Text = Loc.Get("ShowPreviewHint");
+            DeveloperModeCheckBox.Content = Loc.Get("DeveloperMode");
+            DeveloperModeHint.Text = Loc.Get("DeveloperModeHint");
 
             // Settings: Explorer integration
             var isWindows = OperatingSystem.IsWindows();
@@ -369,6 +377,7 @@ public partial class MainWindow : Window
             OrganizePage.ApplyLanguage();
             ProgramsPage.ApplyLanguage();
             SystemInfoPage.ApplyLanguage();
+            DeveloperPage.ApplyLanguage();
         }
         finally
         {
@@ -490,6 +499,35 @@ public partial class MainWindow : Window
 
         PageHost.SizeChanged += (_, _) => UpdatePreviewVisibility();
         UpdatePreviewVisibility();
+
+        DeveloperModeCheckBox.IsChecked = Settings.DeveloperMode;
+        DeveloperModeCheckBox.IsCheckedChanged += (_, _) =>
+        {
+            Settings.DeveloperMode = DeveloperModeCheckBox.IsChecked == true;
+            Settings.Save();
+            ApplyDeveloperMode();
+        };
+        ApplyDeveloperMode();
+    }
+
+    private void ApplyDeveloperMode()
+    {
+        NavDeveloperItem.IsVisible = Settings.DeveloperMode;
+        if (!Settings.DeveloperMode && DeveloperPage.IsVisible)
+            FeatureNav.SelectedIndex = 0;
+        BrowsePage.RefreshDeveloperMode();
+    }
+
+    private void InitDeveloperPage()
+    {
+        DeveloperPage.Shell = _shell;
+        DeveloperPage.Editors = _editorDetector.AvailableEditors;
+        DeveloperPage.CurrentBrowseFolderProvider = () => BrowsePage.CurrentFileSystemFolder;
+        DeveloperPage.OpenInFilesRequested += async folder =>
+        {
+            FeatureNav.SelectedIndex = 0;
+            await BrowsePage.NavigateAsync(folder);
+        };
     }
 
     /// <summary>Opens (or reuses) the viewer window for a file of any type.</summary>
@@ -1338,7 +1376,7 @@ public partial class MainWindow : Window
     private static readonly Shortcut[] Shortcuts =
     [
         new("Ctrl+F", "ShortcutFocusSearch"),
-        new("Ctrl+1 … Ctrl+8", "ShortcutPages"),
+        new("Ctrl+1 … Ctrl+9", "ShortcutPages"),
         new("Ctrl+,", "ShortcutSettings"),
         new("↓ / ↑", "ShortcutMoveToResults"),
         new("Enter", "ShortcutOpen"),
@@ -1430,13 +1468,18 @@ public partial class MainWindow : Window
             case Key.F when ctrl && ProgramsPage.IsVisible:
                 ProgramsPage.FocusSearch();
                 break;
+            case Key.F when ctrl && DeveloperPage.IsVisible:
+                DeveloperPage.FocusSearch();
+                break;
             case Key.F when ctrl:
                 if (ActiveSearchBox is null) FeatureNav.SelectedIndex = PageNameSearch;
                 ActiveSearchBox?.Focus();
                 ActiveSearchBox?.SelectAll();
                 break;
-            case >= Key.D1 and <= Key.D8 when ctrl:
-                FeatureNav.SelectedIndex = e.Key - Key.D1;
+            case >= Key.D1 and <= Key.D9 when ctrl:
+                var pageIndex = e.Key - Key.D1;
+                if (pageIndex == PageDeveloper && !Settings.DeveloperMode) break;
+                FeatureNav.SelectedIndex = pageIndex;
                 break;
             case Key.OemComma when ctrl:
                 SettingsNav.SelectedIndex = 0;
@@ -1446,6 +1489,9 @@ public partial class MainWindow : Window
                 break;
             case Key.F5 when SystemInfoPage.IsVisible:
                 await SystemInfoPage.ReloadAsync();
+                break;
+            case Key.F5 when DeveloperPage.IsVisible:
+                await DeveloperPage.ReloadAsync();
                 break;
             case Key.Down when ctrl == false && ActiveSearchBox is { IsFocused: true } && list is { ItemCount: > 0 }:
                 list.Focus();

@@ -1,0 +1,141 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:dev="using:Grepdesk.UI.Developer"
+             x:Class="Grepdesk.UI.Developer.DeveloperView"
+             Background="Transparent">
+
+    <UserControl.Styles>
+        <Style Selector="Button.devTab">
+            <Setter Property="Background" Value="#181825"/>
+            <Setter Property="Foreground" Value="#a6adc8"/>
+            <Setter Property="BorderBrush" Value="#313244"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="6"/>
+            <Setter Property="Padding" Value="14,6"/>
+            <Setter Property="FontSize" Value="12"/>
+        </Style>
+        <Style Selector="Button.devTab.active">
+            <Setter Property="Background" Value="#313244"/>
+            <Setter Property="Foreground" Value="#cdd6f4"/>
+            <Setter Property="BorderBrush" Value="#89b4fa"/>
+        </Style>
+        <Style Selector="Button.inlineAction">
+            <Setter Property="Background" Value="#313244"/>
+            <Setter Property="Foreground" Value="#cdd6f4"/>
+            <Setter Property="CornerRadius" Value="5"/>
+            <Setter Property="Padding" Value="8,4"/>
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="MinHeight" Value="0"/>
+        </Style>
+        <Style Selector="Button.inlineAction:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#45475a"/>
+        </Style>
+        <Style Selector="Button.inlineWarn">
+            <Setter Property="Background" Value="#3b2630"/>
+            <Setter Property="Foreground" Value="#f38ba8"/>
+            <Setter Property="CornerRadius" Value="5"/>
+            <Setter Property="Padding" Value="8,4"/>
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="MinHeight" Value="0"/>
+        </Style>
+        <Style Selector="Button.inlineWarn:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#543141"/>
+        </Style>
+    </UserControl.Styles>
+
+    <DockPanel>
+        <!-- Header & Top Tabs -->
+        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,12">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="16,0,0,0">
+                <Button x:Name="RepositoriesTabButton" Classes="devTab active"/>
+                <Button x:Name="PortsLocksTabButton" Classes="devTab" IsVisible="False"/>
+            </StackPanel>
+            <StackPanel Spacing="2">
+                <TextBlock x:Name="TitleText" Classes="pageTitle"/>
+                <TextBlock x:Name="SubtitleText" Classes="pageSubtitle"/>
+            </StackPanel>
+        </DockPanel>
+
+        <!-- Status Line -->
+        <TextBlock x:Name="StatusText" DockPanel.Dock="Bottom" Classes="label" Margin="2,8,0,0" TextTrimming="CharacterEllipsis"/>
+
+        <!-- ==================== TAB 1: REPOSITORIES ==================== -->
+        <DockPanel x:Name="RepositoriesPanel">
+            <!-- Scope card -->
+            <Border DockPanel.Dock="Top" Classes="card" Margin="0,0,0,10">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" Margin="12,0,0,0">
+                        <Button x:Name="UseCurrentFolderButton"/>
+                        <Button x:Name="ChooseFolderButton"/>
+                        <Button x:Name="ScanAllButton"/>
+                        <Button x:Name="RefreshButton"/>
+                        <Button x:Name="FetchAllButton"/>
+                    </StackPanel>
+                    <TextBlock x:Name="ScopeLabel" Classes="label" DockPanel.Dock="Left" Margin="0,0,8,0"/>
+                    <TextBlock x:Name="ScopeText"
+                               Foreground="#cdd6f4"
+                               FontSize="12"
+                               VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis"/>
+                </DockPanel>
+            </Border>
+
+            <!-- Search + Filters + Sort -->
+            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="12,0,0,0">
+                    <Button x:Name="CleanAllArtifactsButton" Classes="danger" IsVisible="False"/>
+                    <TextBlock x:Name="SortLabel" Classes="label" Margin="4,0,0,0"/>
+                    <ComboBox x:Name="RepoSortBox" MinWidth="165" FontSize="12"/>
+                </StackPanel>
+                <DockPanel>
+                    <ListBox x:Name="RepoFilterChips" DockPanel.Dock="Right" Classes="chips" Margin="10,0,0,0" VerticalAlignment="Center"/>
+                    <TextBox x:Name="RepoSearchBox" Classes="search" FontSize="13" Padding="10,6"/>
+                </DockPanel>
+            </DockPanel>
+
+            <!-- Repositories List -->
+            <ListBox x:Name="ReposList" Classes="suggestions">
+                <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="dev:RepoRow">
+                        <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
+                            <!-- Top Row: Name + Kinds + Branch + Status -->
+                            <StackPanel Grid.Row="0" Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding Name}" Foreground="#cdd6f4" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                <Border Background="#252536" BorderBrush="#45475a" BorderThickness="1" CornerRadius="4" Padding="6,1"
+                                        IsVisible="{Binding HasKinds}">
+                                    <TextBlock Text="{Binding KindsText}" Foreground="#a6adc8" FontSize="10" VerticalAlignment="Center"/>
+                                </Border>
+                                <Border Background="#1f2b45" BorderBrush="#89b4fa" BorderThickness="1" CornerRadius="4" Padding="6,1">
+                                    <TextBlock Text="{Binding BranchBadge}" Foreground="#89b4fa" FontSize="11" FontWeight="Medium" VerticalAlignment="Center"/>
+                                </Border>
+                                <Border Background="{Binding StatusBackground}" BorderBrush="{Binding StatusBorder}" BorderThickness="1"
+                                        CornerRadius="4" Padding="6,1" IsVisible="{Binding HasStatusText}">
+                                    <TextBlock Text="{Binding StatusText}" Foreground="{Binding StatusForeground}" FontSize="10" FontWeight="Medium" VerticalAlignment="Center"/>
+                                </Border>
+                            </StackPanel>
+
+                            <!-- Bottom Row: Path + Activity + Sizes -->
+                            <StackPanel Grid.Row="1" Grid.Column="0" Orientation="Horizontal" Spacing="10" Margin="0,5,0,0">
+                                <TextBlock Text="{Binding RootPath}" Foreground="#6c7086" FontSize="11" TextTrimming="CharacterEllipsis" MaxWidth="520"/>
+                                <TextBlock Text="{Binding ActivityText}" Foreground="#7f849c" FontSize="11"/>
+                                <TextBlock Text="{Binding SizeText}" Foreground="#a6adc8" FontSize="11" IsVisible="{Binding HasSizeText}"/>
+                                <TextBlock Text="{Binding ArtifactText}" Foreground="#fab387" FontSize="11" FontWeight="Medium" IsVisible="{Binding HasArtifacts}"/>
+                            </StackPanel>
+
+                            <!-- Right Actions -->
+                            <StackPanel Grid.Row="0" Grid.RowSpan="2" Grid.Column="1" Orientation="Horizontal" Spacing="6"
+                                        VerticalAlignment="Center" Margin="12,0,0,0">
+                                <Button Classes="inlineAction" Content="{Binding FilesLabel}" Tag="files"/>
+                                <Button Classes="inlineAction" Content="{Binding TerminalLabel}" Tag="terminal"/>
+                                <Button Classes="inlineAction" Content="{Binding EditorLabel}" Tag="editor" IsVisible="{Binding HasEditor}"/>
+                                <Button Classes="inlineAction" Content="{Binding WebLabel}" Tag="web" IsVisible="{Binding HasWebUrl}"/>
+                                <Button Classes="inlineWarn" Content="{Binding CleanLabel}" Tag="clean" IsVisible="{Binding HasArtifacts}"/>
+                                <Button Classes="inlineAction" Content="{Binding CleanZipLabel}" Tag="cleanzip"/>
+                            </StackPanel>
+                        </Grid>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </DockPanel>
+    </DockPanel>
+</UserControl>

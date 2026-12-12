@@ -5,6 +5,8 @@ public class EditorDetector(IPlatformShell shell)
     private static readonly (string Header, string Command, EditorTargetKind TargetKind)[] KnownEditors =
     [
         ("VS Code'da Aç", "code", EditorTargetKind.Directory),
+        ("Cursor'da Aç", "cursor", EditorTargetKind.Directory),
+        ("Windsurf'te Aç", "windsurf", EditorTargetKind.Directory),
         ("Rider'da Aç", "rider", EditorTargetKind.Directory),
         ("Notepad++'da Aç", "notepad++", EditorTargetKind.File),
     ];
