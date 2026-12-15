@@ -169,14 +169,14 @@ for the prioritized breakdown across PDF, Word, Excel, PowerPoint, preview, and 
 - [ ] **More viewers**: `.epub`, `.eml` / `.msg`, fonts, `.iso` contents,
   `.torrent`, 3D / CAD where a small library exists.
 - [ ] **Image metadata** (EXIF) panel, animated formats.
-- [ ] **File compare**: side-by-side diff of two text files, folder compare.
+- [x] **File compare**: side-by-side diff of two text files, folder compare.
 - [ ] **Text tools**: find and replace across files, encoding conversion.
 - [ ] **Open with**: submenu with recent and favourite apps; per-type
   default in Settings.
 
 ## Features
 
-- [ ] **Grepdesk CLI (`grepdesk`)**: Standalone console tool for terminal users
+- [x] **Grepdesk CLI (`grepdesk`)**: Standalone console tool for terminal users
   and AI coding agents ([CLI.md](CLI.md)). Fast search across code and
   documents (PDF/Word), parallel zip/unzip, duplicate finding, and `--json`
   output.

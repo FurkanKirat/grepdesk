@@ -7,7 +7,7 @@
 -->
 <Project>
   <PropertyGroup>
-    <Version>0.2.0</Version>
+    <Version>0.3.0</Version>
     <InternalBuildNumber>3</InternalBuildNumber>
     <Product>Grepdesk</Product>
     <Authors>Furkan Kırat</Authors>

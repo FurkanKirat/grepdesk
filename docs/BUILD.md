@@ -144,7 +144,7 @@ Version numbers are defined in a single place: [`Directory.Build.props`](../Dire
 
 ```xml
 <PropertyGroup>
-  <Version>0.2.0</Version>
+  <Version>0.3.0</Version>
 </PropertyGroup>
 ```
 
