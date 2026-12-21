@@ -2,6 +2,7 @@
 
 [![Latest release](https://img.shields.io/github/v/release/FurkanKirat/Grepdesk)](https://github.com/FurkanKirat/Grepdesk/releases/latest)
 ![Windows 10/11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4)
+[![CI](https://github.com/FurkanKirat/Grepdesk/actions/workflows/ci.yml/badge.svg)](https://github.com/FurkanKirat/Grepdesk/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 **The file jobs Windows Explorer is slow at, in one fast app:** find files by
@@ -74,9 +75,20 @@ rather than a tool you visit ([roadmap](docs/ROADMAP.md#explorer-replacement)):
   `Ctrl+Shift+C` copies the paths
 - `Space` opens the viewer, the preview panel follows the selection, and the
   right-click menu has zip, extract, terminal, your editors and Organize
+- Tabs and a dual pane, restored on the next start; favorite and recent folders;
+  Details, Medium and Large icon views with thumbnails
+- Browse inside `.zip` files like a folder; drag and drop within Grepdesk and
+  to and from Explorer
+- `Ctrl+Z` takes back a rename, a new file or folder, a move, and a delete
+  (restored from the Recycle Bin)
+- Compare two files side by side, or two folders
 
 ### 🔍 File Name Search
 - Index a specific folder (or several) or your whole PC — or drop a folder on the window
+- The index is saved, so after a restart search works right away while the disk is
+  checked for changes in the background
+- Optional: keep Grepdesk in the tray and bring up search from any program with
+  `Ctrl+Alt+Space` (Settings → Search and background)
 - Instant, debounced search as you type; the matched part of each name is highlighted
 - Leave the box empty to browse everything that was scanned
 - Size and date for every result, folder sizes included (total of everything inside)
@@ -88,7 +100,9 @@ rather than a tool you visit ([roadmap](docs/ROADMAP.md#explorer-replacement)):
 ### 📄 Content Search
 - Search inside file contents — not just names
 - Supports plain text and code files out of the box (`.txt`, `.md`, `.cs`,
-  `.py`, `.js`, `.json`, `.xml`, `.html`, `.csv`, `.yaml`, and more)
+  `.py`, `.js`, `.json`, `.xml`, `.html`, `.csv`, `.yaml`, and more), and the
+  text of PDF, Word, Excel and PowerPoint files
+- Regular expressions, file name patterns, and an option to respect `.gitignore`
 - Shows a matching snippet alongside each result
 - Skips unreadable files (locked, corrupt, unsupported) without stopping the scan
 
@@ -178,7 +192,10 @@ shows, so you can make it the default app for, say, `.txt` or `.md` files.
 - **Markdown**: rendered, or its source in the editor
 - **Images**: fit to the window or zoomed (`Ctrl`+wheel, `+`/`-`, `0`, `1`);
   HEIC, TIFF and camera raw files through Windows' codecs
-- **PDF**: every page, drawn as you scroll, with zoom
+- **PDF**: every page, drawn as you scroll, with zoom; select, copy and search
+  text, including scanned pages (Windows' on-device OCR). Highlight, underline,
+  draw and add text; rotate, reorder, delete, insert and extract pages. Saving
+  appends to the file, so the original content stays untouched
 - **Video and audio**: played with Windows' own codecs, with a seek bar and
   volume (`K` play/pause, arrows seek, `M` mute)
 - **Word (.docx)**: laid out as pages, with headings, bold/italic, lists,
@@ -190,9 +207,23 @@ shows, so you can make it the default app for, say, `.txt` or `.md` files.
   bullets and numbering, indent, page breaks, cut/copy/paste and undo.
   Saving rewrites only what changed, so pictures, headers, comments and
   anything else in the file are kept as they were
-- **Excel**: its text
+- **Excel (.xlsx) and PowerPoint (.pptx)**: view, search and make light edits,
+  with a slide show for presentations. Meant for quick changes, not as a
+  replacement for Office: charts, for example, aren't drawn
 - Anything else: shown as text if it is text, otherwise its thumbnail, type,
   size and date
+
+### 🧰 Programs, System Info and Developer tools
+- **Programs**: find and launch installed apps, with favorites and recent ones
+- **System Info**: hardware and OS details on one page
+- **Developer** (can be turned off in Settings): Git repositories on your disk and their
+  state, projects that aren't in Git yet, which program is locking a file, and
+  which program is using a port
+
+### ⌨️ Command line
+`grepdesk.exe` ships with the app: `find`, `grep` (documents too), `zip`, `unzip`,
+`duplicates`, `disk-usage`, `read` and `sysinfo`, with `--json` output for scripts and AI
+coding agents. See [docs/CLI.md](docs/CLI.md).
 
 ### ⚡ Quick Actions (right-click any result)
 - **Open** (`Enter`) — launch with the default associated app
@@ -323,7 +354,8 @@ the elapsed time is appended to `%LOCALAPPDATA%\Grepdesk\benchmark.log`.
   `IShellIntegration`, `IFileClipboard`, `IDriveKindProvider` and `IFileCopier`
   (Windows and Linux implemented; macOS partly, see below)
 
-- `FileIndex` — in-memory file name index, built once per scan
+- `FileIndex` — in-memory file name index, saved between runs (`IndexSnapshot`) and
+  checked against the disk in the background
 - `ContentSearcher` + `ExtractorRegistry` — pluggable content extraction per
   file extension
 - `IPlatformShell` — abstracts OS-specific actions (open file, show in file

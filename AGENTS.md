@@ -69,7 +69,7 @@ Grepdesk.UI ──► Grepdesk.Core ◄── Grepdesk.Windows / Grepdesk.Linux 
    - `Grepdesk.Core` must **never** reference Avalonia, Win32 P/Invoke, COM, or `Microsoft.Win32.Registry`.
    - All core algorithms (indexing, archiving, transfer, disk analysis, cleanup, grouping, document models) belong in `Grepdesk.Core` so they remain cross-platform and directly unit-testable.
 2. **Use Platform Interfaces**:
-   - OS-specific operations must be defined as interfaces in `Grepdesk.Core` (`IPlatformShell`, `IShellIntegration`, `IDriveKindProvider`, `IFileCopier`, `IFileClipboard`, `IShellPreview`, `IShellIcons`, `IMediaPlayback`).
+   - OS-specific operations must be defined as interfaces in `Grepdesk.Core` (`IPlatformShell`, `IShellIntegration`, `IDriveKindProvider`, `IFileCopier`, `IFileClipboard`, `IShellPreview`, `IShellIcons`, `IMediaPlayback`, `IGlobalHotkey`).
    - Implement them per OS in `Grepdesk.Windows`, `Grepdesk.Linux`, and `Grepdesk.MacOS`, and wire them in `Grepdesk.UI/Helpers/PlatformShellFactory.cs` behind `#if PLATFORM_WINDOWS` / `PLATFORM_LINUX` / `PLATFORM_MACOS`.
 3. **Never Call `Process.Start` Directly from `Grepdesk.UI`**:
    - Route all external process launches (opening files, revealing in file manager, opening terminals, launching editors) through `IPlatformShell` and inspect the returned `ShellActionResult`.
@@ -122,11 +122,11 @@ Grepdesk.UI ──► Grepdesk.Core ◄── Grepdesk.Windows / Grepdesk.Linux 
 
 | Area | Key Files |
 | :--- | :--- |
-| **Entry Point & IPC** | `Grepdesk.UI/Program.cs`, `Startup/AppCommand.cs`, `Startup/SingleInstanceHost.cs`, `Startup/CommandDispatcher.cs`, `Startup/JobDispatcher.cs` |
+| **Entry Point & IPC** | `Grepdesk.UI/Program.cs`, `Startup/AppCommand.cs`, `Startup/SingleInstanceHost.cs`, `Startup/CommandDispatcher.cs`, `Startup/JobDispatcher.cs`, `Startup/BackgroundMode.cs` |
 | **Settings & Localization** | `Grepdesk.UI/AppSettings.cs`, `LocalizationService.cs`, `Assets/Lang/en.json`, `Assets/Lang/tr.json` |
 | **Crash & Error Logging** | `Grepdesk.UI/CrashHandling.cs`, `ErrorLog.cs`, `SessionTrail.cs` |
 | **Folder Browser** | `Grepdesk.Core/Browse/FolderListing.cs`, `AddressResolver.cs`, `NavigationHistory.cs`, `FolderBookmarks.cs`, `BrowseColumnWidths.cs`, `FolderViewMode.cs`, `ShortcutFile.cs`, `UndoHistory.cs`, `Grepdesk.UI/Browse/BrowseView.axaml.cs`, `BrowseView.DragDrop.cs`, `BrowseView.ViewModes.cs` |
-| **Name & Content Search** | `Grepdesk.Core/FileIndex.cs`, `ContentSearch/ContentSearcher.cs`, `ContentSearch/ExtractorRegistry.cs`, `ContentSearch/PptxExtractor.cs`, `Grepdesk.UI/MainWindow.axaml.cs` |
+| **Name & Content Search** | `Grepdesk.Core/FileIndex.cs`, `IndexSnapshot.cs`, `ContentSearch/ContentSearcher.cs`, `ContentSearch/ExtractorRegistry.cs`, `ContentSearch/PptxExtractor.cs`, `Grepdesk.UI/MainWindow.axaml.cs` |
 | **Archive Engine (Zip)** | `Grepdesk.Core/Archive/ZipCompressor.cs`, `ZipExtractor.cs`, `ZipWriter.cs` |
 | **Transfer Engine (Copy/Move)** | `Grepdesk.Core/Transfer/TransferEngine.cs`, `IFileCopier.cs`, `Grepdesk.Windows/CopyFile2Copier.cs` |
 | **Jobs & Conflict UI** | `Grepdesk.Core/Jobs/JobContext.cs`, `Conflicts.cs`, `Grepdesk.UI/Jobs/JobWindow.axaml.cs`, `JobSpecs.cs` |
@@ -136,5 +136,5 @@ Grepdesk.UI ──► Grepdesk.Core ◄── Grepdesk.Windows / Grepdesk.Linux 
 | **Viewer & Editors** | `Grepdesk.Core/Viewer/DocxDocument.cs`, `DocxEditDocument.cs`, `XlsxDocument.cs`, `PptxDocument.cs`, `PdfRenderer.cs`, `PdfPageText.cs`, `PdfEditDocument.cs`, `PdfAnnotations.cs`, `PdfSyntax.cs`, `PdfPageGeometry.cs`, `SiblingFiles.cs`, `Grepdesk.UI/Viewer/FileViewerWindow.axaml.cs`, `DocxEditor.cs`, `XlsxView.cs`, `PptxView.cs`, `PdfView.cs`, `PdfView.Editing.cs`, `PdfEditToolbar.cs` |
 | **Standalone CLI** | `Grepdesk.Cli/Program.cs`, `CliRunner.cs`, `Commands/*` |
 | **Platform Implementations** | `Grepdesk.UI/Helpers/PlatformShellFactory.cs`, `Grepdesk.Windows/*`, `Grepdesk.Linux/*`, `Grepdesk.MacOS/*` |
-| **Build & Packaging** | `Directory.Build.props`, `build.py`, `build.ps1`, `setup.iss` |
+| **Build & Packaging** | `Directory.Build.props`, `build.py`, `build.ps1`, `setup.iss`, `.github/workflows/ci.yml` |
 | **Further Documentation** | `docs/README.md`, `docs/BUGFIX_LOG.md`, `docs/ARCHITECTURE.md`, `docs/USER_GUIDE.md`, `docs/BUILD.md`, `docs/CLI.md`, `docs/ROADMAP.md` |

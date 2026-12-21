@@ -69,6 +69,7 @@ Located in `Grepdesk.Core/FileIndex.cs`.
 - **Symlink & Cloud Safety**: Reparse points (symlinks/junctions) are listed as entries but not traversed to prevent infinite loops and double-counting. Online-only cloud placeholders (`RecallOnDataAccess = 0x00400000` or `FileAttributes.Offline`) are flagged (`IsCloudOnly`) so their logical size does not inflate disk or folder totals.
 - **Bottom-Up Folder Size Rollup**: After indexing completes, `ComputeFolderSizes` aggregates file sizes into parent directories and sorts directories by descending path length (`OrderByDescending(p => p.Length)`). Because a child path is always longer than its parent path, every subfolder's total is finalized before being added to its parent in a single bottom-up pass.
 - **Memory Layout**: Stores `IndexEntry(bool IsDirectory, long Size, DateTime Modified, bool IsCloudOnly)` keyed by full path. The file name is never stored separately; `NameOf(path)` slices the tail of the key as a `ReadOnlySpan<char>` to save millions of string allocations on full-disk scans.
+- **Saved Index (`IndexSnapshot.cs`)**: After a scan of a scope the user picked, the index is written to `%LOCALAPPDATA%\Grepdesk\index\names.gdidx` (Brotli; folders first, every entry stored as its parent's number plus its own name). The first visit to File Name Search loads it, so search works at once, and `RefreshAsync` then rescans the same roots in place: each scan has a `Generation` number, and entries still carrying an old one at the end are dropped. Until that finishes `IsStale` is true, and Disk Usage and Free Up Space don't reuse the index. Reading the NTFS USN journal instead of rescanning needs administrator rights, so it isn't used.
 - **Live Updates & Fast Bulk Removal**: Attaches `FileSystemWatcher` instances to indexed roots. When Grepdesk deletes or moves many items at once, `RemoveMany` normalizes and de-nests folder prefixes, then uses `Array.BinarySearch` per index key for allocation-free $O(N \log M)$ pruning.
 
 ### 3.2 Folder Browser (`Grepdesk.Core/Browse`)
@@ -205,7 +206,11 @@ sequenceDiagram
 
 1. **`SingleInstanceHost`**: Uses a per-user mutex (`Local\Grepdesk.Jobs.<SHA256(Domain\User)[..16]>`) and a named pipe (`Grepdesk.Jobs.<Hash>`).
 2. **`JobDispatcher`**: Batches incoming commands of the same `CommandKind` (`ExtractHere`, `ExtractTo`, `Compress`) until arrivals are quiet for **300 ms** (`QuietPeriod`) or **2 seconds** (`MaxWait`) have elapsed since the first arrival, then opens a single `JobWindow`. (`Paste` commands are never merged because each paste targets its own destination directory.)
+   A running instance also takes an `Exit` command; `--unregister` sends it so the uninstaller isn't blocked by a Grepdesk in the tray.
 3. When the last `JobWindow` closes, `JobDispatcher` calls `host.StopAccepting()`, drains any late pipe messages, and shuts down the process.
+
+### Background Mode (`BackgroundMode.cs`)
+With **Keep running in the background** on (Windows, off by default), `CommandDispatcher` hides the last main window instead of closing it, so its index stays in memory and up to date. A tray icon and an `IGlobalHotkey` bring it back; only **Exit** in the tray menu ends the process.
 
 ---
 
@@ -222,6 +227,7 @@ sequenceDiagram
 | **`IFileClipboard`** | `Win32FileClipboard` (`CF_HDROP` + `Preferred DropEffect` for Copy vs Cut) | `LinuxFileClipboard` (`wl-paste` / `xclip`, `x-special/gnome-copied-files`, `text/uri-list`) | `null` |
 | **`IShellPreview`** | `WindowsShellPreview` (`IShellItemImageFactory` thumbnails + Shell property store duration/dimensions) | `null` (falls back to cross-platform preview providers) | `null` |
 | **`IShellIcons`** | `WindowsShellIcons` (`IShellItemImageFactory` `SIIGBF_ICONONLY` on dedicated STA thread, cached) | `null` (renders file type badges) | `null` |
+| **`IGlobalHotkey`** | `WindowsGlobalHotkey` (`RegisterHotKey` on its own message-loop thread) | `null` | `null` |
 | **`IMediaPlayback`** | `MediaFoundationPlayback` (COM `IMFSourceReader` + `IMFSinkWriter` / audio renderer) | `null` | `null` |
 
 ---
@@ -243,6 +249,8 @@ Stored in `%APPDATA%\Grepdesk\settings.json` on Windows (`~/.config/Grepdesk/set
 - `ShowHiddenFiles`: Hidden/system file visibility in the Files browser
 - `LastBrowseFolder`, `BrowseSortColumn`, `BrowseSortDescending`: Persisted state for the Files browser
 - `OpenWithFileTypes`: Custom list of extensions registered for "Open with Grepdesk"
+- `RememberIndex`, `SavedIndexIsWholePc`: Whether the name index is saved, and what the saved one covers
+- `KeepInBackground`, `SearchHotkey`: Tray mode and its system-wide shortcut
 - `CheckForUpdates`, `LastUpdateCheck`, `AvailableUpdateVersion`, `AvailableUpdateUrl`: Opt-in GitHub release checker state
 
 ### 6.3 Localization (`LocalizationService`)
