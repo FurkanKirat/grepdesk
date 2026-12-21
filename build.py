@@ -261,7 +261,7 @@ def action_portable(target_os: str, version: str) -> Path:
 
 
 WINGET_ID = "FurkanKirat.Grepdesk"
-WINGET_SCHEMA = "1.6.0"
+WINGET_SCHEMA = "1.28.0"
 RELEASES_URL = "https://github.com/FurkanKirat/Grepdesk/releases"
 
 
