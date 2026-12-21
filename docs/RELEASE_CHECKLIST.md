@@ -49,6 +49,11 @@ and work only inside it for anything that deletes or moves.
 - [ ] Files → `Ctrl+X` a file (row fades) → another folder → `Ctrl+V`: moved;
       `Ctrl+C` in Grepdesk → paste in Explorer, and the other way round
 
+- [ ] Files → `Ctrl+Z` after a delete (file, folder, several): back from the Recycle Bin;
+      after emptying the bin it says so instead
+- [ ] Files → move by `Ctrl+X`/`Ctrl+V` and by drag → `Ctrl+Z`: moved back, on the same
+      drive at once, from another drive in a job window
+
 ## 4. Jobs from Explorer
 
 - [ ] Compress a folder and several files at once (one job window, not many)
@@ -65,6 +70,13 @@ and work only inside it for anything that deletes or moves.
 - [ ] Drop a folder on the window: it is scanned
 - [ ] Content search finds text in .txt, .cs, .pdf, .docx; snippets shown
 - [ ] Drag a result into Explorer: copied, the original stays
+
+- [ ] Scan whole PC, quit, delete and add a file, start again: search works right away,
+      and after the background check the list matches the disk
+- [ ] Settings → Keep running in the background: closing the window leaves the tray icon;
+      the shortcut opens search with the box focused, from another program too; Exit quits
+      (with unsaved changes in a viewer it asks first)
+- [ ] Uninstall while Grepdesk is in the tray: it quits and no files are left behind
 
 ## 6. Keyboard (Settings shows the full table)
 
@@ -103,6 +115,7 @@ and work only inside it for anything that deletes or moves.
 ## 10. Publish
 
 - [ ] Tag `vX.Y.Z`, create the GitHub release with the Setup exe and portable zip
+- [ ] `python build.py winget`, then a pull request to microsoft/winget-pkgs
 - [ ] Release notes: what changed, anything users have to do
 - [ ] On a machine with the previous version and the update check on: the
       sidebar notice shows the new version and opens the release page

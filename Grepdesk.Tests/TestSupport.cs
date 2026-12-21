@@ -33,18 +33,24 @@ public sealed class TempDir : IDisposable
 
 /// <summary>
 /// A temp folder on a different drive than the system temp folder, for
-/// cross-volume copy/move tests. Null when the machine has only one fixed drive
-/// (those tests then return early).
+/// cross-volume copy/move tests. Null when the machine has no second fixed drive
+/// it may write to (those tests then return early). Linux lists system mounts such
+/// as /sys/firmware/efi/efivars as fixed drives too.
 /// </summary>
 public static class OtherDrive
 {
     public static TempDir? CreateTempDir()
     {
         var tempRoot = System.IO.Path.GetPathRoot(System.IO.Path.GetTempPath());
-        var other = DriveInfo.GetDrives().FirstOrDefault(d =>
+        var others = DriveInfo.GetDrives().Where(d =>
             d.DriveType == DriveType.Fixed && d.IsReady &&
             !string.Equals(d.RootDirectory.FullName, tempRoot, StringComparison.OrdinalIgnoreCase));
-        return other is null ? null : new TempDir(other.RootDirectory.FullName);
+        foreach (var other in others)
+        {
+            try { return new TempDir(other.RootDirectory.FullName); }
+            catch (Exception ex) when (ex is UnauthorizedAccessException or IOException) { }
+        }
+        return null;
     }
 }
 

@@ -19,7 +19,9 @@ public enum CommandKind
     /// <summary>Move the paths (all but the last) into the folder given last: a drag and drop.</summary>
     Move,
     /// <summary>Copy path(s) to clipboard from OS context menu.</summary>
-    CopyPath
+    CopyPath,
+    /// <summary>Quit the running Grepdesk, also from the tray (the uninstaller needs the exe free).</summary>
+    Exit
 }
 
 /// <summary>
@@ -30,7 +32,7 @@ public enum CommandKind
 public sealed record AppCommand(CommandKind Kind, IReadOnlyList<string> Paths, bool Benchmark = false)
 {
     /// <summary>Jobs run in a progress window and are batched by <see cref="JobDispatcher"/>.</summary>
-    public bool IsJob => Kind is not (CommandKind.OpenSearch or CommandKind.OpenFolder or CommandKind.OpenFile);
+    public bool IsJob => Kind is not (CommandKind.OpenSearch or CommandKind.OpenFolder or CommandKind.OpenFile or CommandKind.Exit);
 
     public static AppCommand Parse(IReadOnlyList<string> args)
     {

@@ -85,6 +85,18 @@ internal sealed class AppSettings
     /// <summary>Extensions "Open with Grepdesk" registers for, or null for the defaults.</summary>
     public List<string>? OpenWithFileTypes { get; set; }
 
+    /// <summary>Closing the last window leaves Grepdesk in the tray, with <see cref="SearchHotkey"/> bringing up search.</summary>
+    public bool KeepInBackground { get; set; }
+
+    /// <summary>One of <see cref="Core.HotkeyGesture.Choices"/>, or null for the default.</summary>
+    public string? SearchHotkey { get; set; }
+
+    /// <summary>Save the name index, so search works right after a restart.</summary>
+    public bool RememberIndex { get; set; } = true;
+
+    /// <summary>The saved index came from "Scan whole PC", not from chosen folders.</summary>
+    public bool SavedIndexIsWholePc { get; set; }
+
     /// <summary>Off until the user turns it on: the check contacts GitHub.</summary>
     public bool CheckForUpdates { get; set; }
 

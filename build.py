@@ -6,6 +6,7 @@ across target operating systems (defaults to current OS: Windows).
 """
 
 import argparse
+import hashlib
 import os
 import platform
 import re
@@ -259,6 +260,81 @@ def action_portable(target_os: str, version: str) -> Path:
     return archive_path
 
 
+WINGET_ID = "FurkanKirat.Grepdesk"
+WINGET_SCHEMA = "1.6.0"
+RELEASES_URL = "https://github.com/FurkanKirat/Grepdesk/releases"
+
+
+def action_winget(version: str) -> Path:
+    """
+    Writes the winget manifests for the installer in Output/. The hash must be that of
+    the file on the GitHub release, so run this on the exact Setup.exe that was uploaded.
+    """
+    print_step("Writing winget manifests")
+    setup = OUTPUT_DIR / f"Grepdesk-v{version}-win-x64-Setup.exe"
+    if not setup.is_file():
+        print_error(f"Installer not found at '{setup}'.\n    Run the 'installer' action first.")
+        sys.exit(1)
+    sha256 = hashlib.sha256(setup.read_bytes()).hexdigest().upper()
+
+    def manifest(kind: str, body: str) -> str:
+        return (
+            f"# yaml-language-server: $schema=https://aka.ms/winget-manifest.{kind}.{WINGET_SCHEMA}.schema.json\n\n"
+            f"PackageIdentifier: {WINGET_ID}\nPackageVersion: {version}\n"
+            f"{body}ManifestType: {kind}\nManifestVersion: {WINGET_SCHEMA}\n"
+        )
+
+    files = {
+        f"{WINGET_ID}.yaml": manifest("version", "DefaultLocale: en-US\n"),
+        f"{WINGET_ID}.installer.yaml": manifest("installer", f"""\
+Platform:
+- Windows.Desktop
+MinimumOSVersion: 10.0.17763.0
+InstallerType: inno
+UpgradeBehavior: install
+Installers:
+- Architecture: x64
+  Scope: user
+  InstallerUrl: {RELEASES_URL}/download/v{version}/{setup.name}
+  InstallerSha256: {sha256}
+  InstallerSwitches:
+    Custom: /CURRENTUSER
+- Architecture: x64
+  Scope: machine
+  InstallerUrl: {RELEASES_URL}/download/v{version}/{setup.name}
+  InstallerSha256: {sha256}
+  InstallerSwitches:
+    Custom: /ALLUSERS
+"""),
+        f"{WINGET_ID}.locale.en-US.yaml": manifest("defaultLocale", f"""\
+PackageLocale: en-US
+Publisher: Furkan Kırat
+PublisherUrl: https://github.com/FurkanKirat
+PublisherSupportUrl: https://github.com/FurkanKirat/Grepdesk/issues
+PackageName: Grepdesk
+PackageUrl: https://github.com/FurkanKirat/Grepdesk
+License: MIT
+LicenseUrl: https://github.com/FurkanKirat/Grepdesk/blob/main/LICENSE
+ShortDescription: Fast file manager with name and content search, disk usage, cleanup, and parallel zip and copy.
+Tags:
+- disk-usage
+- duplicate-finder
+- file-manager
+- file-search
+- zip
+ReleaseNotesUrl: {RELEASES_URL}/tag/v{version}
+"""),
+    }
+
+    # The folder layout of microsoft/winget-pkgs
+    out_dir = OUTPUT_DIR / "winget" / "manifests" / "f" / "FurkanKirat" / "Grepdesk" / version
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for name, text in files.items():
+        (out_dir / name).write_text(text, encoding="utf-8", newline="\n")
+    print_success(f"winget manifests written to: {out_dir}")
+    return out_dir
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Grepdesk Build & Packaging CLI Tool",
@@ -278,7 +354,7 @@ Examples:
         "action",
         nargs="?",
         default="all",
-        choices=["all", "build", "test", "publish", "installer", "portable", "clean"],
+        choices=["all", "build", "test", "publish", "installer", "portable", "winget", "clean"],
         help="Action to perform (default: 'all')"
     )
     parser.add_argument(
@@ -355,6 +431,9 @@ Examples:
 
     if args.action in ("all", "portable"):
         action_portable(target_os, version)
+
+    if args.action == "winget":
+        action_winget(version)
 
     elapsed = time.time() - start_time
     print_header(f"Completed '{args.action}' in {elapsed:.2f}s")

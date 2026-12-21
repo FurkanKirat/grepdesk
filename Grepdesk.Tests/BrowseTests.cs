@@ -198,12 +198,16 @@ public class BrowseTests
         Assert.Equal([@"C:\b", @"C:\a"], history.BackEntries);
     }
 
+    /// <summary>An absolute path on this OS; nothing needs to exist there.</summary>
+    private static string FakePath(params string[] parts) =>
+        Path.Combine([OperatingSystem.IsWindows() ? @"C:\" : "/", .. parts]);
+
     [Fact]
     public void Navigating_to_the_current_folder_adds_nothing()
     {
         var history = new NavigationHistory();
-        history.Navigate(@"C:\a");
-        history.Navigate(@"C:\a\");
+        history.Navigate(FakePath("a"));
+        history.Navigate(FakePath("a") + Path.DirectorySeparatorChar);
         Assert.False(history.CanGoBack);
     }
 
@@ -211,14 +215,14 @@ public class BrowseTests
     public void Forget_drops_a_deleted_folder_and_its_children()
     {
         var history = new NavigationHistory();
-        foreach (var p in new[] { @"C:\a", @"C:\gone", @"C:\gone\inner", @"C:\a", @"C:\b" })
+        foreach (var p in new[] { FakePath("a"), FakePath("gone"), FakePath("gone", "inner"), FakePath("a"), FakePath("b") })
             history.Navigate(p);
 
-        history.Forget(@"C:\gone");
+        history.Forget(FakePath("gone"));
 
-        // C:\a, C:\gone, C:\gone\inner, C:\a → C:\a, C:\a → one C:\a.
-        Assert.Equal([@"C:\a"], history.BackEntries);
-        Assert.Equal(@"C:\b", history.Current);
+        // a, gone, gone/inner, a → a, a → one a.
+        Assert.Equal([FakePath("a")], history.BackEntries);
+        Assert.Equal(FakePath("b"), history.Current);
     }
 
     // ---- favorites and recent folder history ----
@@ -316,7 +320,7 @@ public class BrowseTests
         var file = dir.WriteFile(Path.Combine("sub", "a.txt"), "x");
         var sub = dir.Combine("sub");
 
-        Assert.Equal(new AddressTarget(AddressKind.Folder, sub), AddressResolver.Resolve($"\"{sub}\\\"", null));
+        Assert.Equal(new AddressTarget(AddressKind.Folder, sub), AddressResolver.Resolve($"\"{sub}{Path.DirectorySeparatorChar}\"", null));
         Assert.Equal(new AddressTarget(AddressKind.File, file), AddressResolver.Resolve(file, null));
         Assert.Equal(new AddressTarget(AddressKind.Folder, sub), AddressResolver.Resolve("sub", dir.Path));
         Assert.Equal(new AddressTarget(AddressKind.Folder, dir.Path), AddressResolver.Resolve("..", sub));

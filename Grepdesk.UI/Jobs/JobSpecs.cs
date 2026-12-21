@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using Grepdesk.Core;
 using Grepdesk.Core.Archive;
+using Grepdesk.Core.Browse;
 using Grepdesk.Core.Jobs;
 using Grepdesk.Core.Transfer;
 using Grepdesk.UI.Helpers;
@@ -20,6 +21,26 @@ public static class JobSpecs
 {
     private static LocalizationService Loc => LocalizationService.Instance;
     private static readonly IDriveKindProvider Drives = PlatformShellFactory.CreateDriveKindProvider();
+
+    /// <summary>
+    /// A move into a folder ended: (destination, what can be moved back). Also raised for a cancelled
+    /// or failed one. Comes from a background thread.
+    /// </summary>
+    public static event Action<string, IReadOnlyList<MovedItem>>? MoveFinished;
+
+    private static async Task TransferAsync(IReadOnlyList<string> sources, string destination, bool move, JobContext ctx)
+    {
+        var workers = WorkerPolicy.FileOperations(Drives.GetKind(sources[0]), Drives.GetKind(destination));
+        var engine = new TransferEngine(PlatformShellFactory.CreateFileCopier());
+        try
+        {
+            await engine.RunAsync(sources, destination, move, ctx, workers);
+        }
+        finally
+        {
+            if (move) MoveFinished?.Invoke(destination, engine.MovedItems);
+        }
+    }
 
     public static JobSpec From(AppCommand command) => command.Kind switch
     {
@@ -93,9 +114,7 @@ public static class JobSpecs
                 ctx.ReportError(destination, JobErrorKind.Io, Loc.Get("JobClipboardEmpty"));
                 return;
             }
-            var workers = WorkerPolicy.FileOperations(Drives.GetKind(sources[0]), Drives.GetKind(destination));
-            var engine = new TransferEngine(PlatformShellFactory.CreateFileCopier());
-            await engine.RunAsync(sources, destination, move, ctx, workers);
+            await TransferAsync(sources, destination, move, ctx);
         }, command.Benchmark);
     }
 
@@ -118,9 +137,7 @@ public static class JobSpecs
 
         return new JobSpec(command.Kind, title, async ctx =>
         {
-            var workers = WorkerPolicy.FileOperations(Drives.GetKind(files.Paths[0]), Drives.GetKind(destination));
-            var engine = new TransferEngine(PlatformShellFactory.CreateFileCopier());
-            await engine.RunAsync(files.Paths, destination, files.IsCut, ctx, workers);
+            await TransferAsync(files.Paths, destination, files.IsCut, ctx);
 
             // The cut files now live at the destination; a second paste would
             // find nothing at the source.

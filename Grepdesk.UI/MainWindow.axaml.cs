@@ -54,6 +54,8 @@ public partial class MainWindow : Window
     private bool _nameScopeExplicit;
     private List<SearchResult> _allMatches = []; // every match for the last query (after filters), unsorted
     private ResultFilter _filter = new();
+    private bool _saveIndex; // the scope was picked on this page, so it is worth keeping for the next start
+    private Task<bool>? _indexRestore; // the saved index, loaded once, the first time search needs it
 
     // ---- content search ----
     private readonly ObservableCollection<ResultItem> _contentResults = [];
@@ -107,6 +109,7 @@ public partial class MainWindow : Window
             {
                 SetStatus(StatusText, () => Loc.Get("ReadyIndexed", _index.Count));
                 ReindexButton.IsEnabled = true;
+                SaveIndex();
             });
 
         // No automatic scan on launch — user picks a folder or "scan whole PC" first.
@@ -135,6 +138,7 @@ public partial class MainWindow : Window
         InitFileTypeSettings();
         InitAbout();
         InitUpdates();
+        InitSearchSettings();
         ApplyLanguage();
 
         Closed += (_, _) =>
@@ -193,8 +197,7 @@ public partial class MainWindow : Window
         else if (page == NameSearchPage)
         {
             SearchBox.Focus();
-            if (!_nameScopeExplicit && _selectedRoots is [var folder] && !_index.IsIndexing && !_index.CoversFolder(folder))
-                _ = StartIndexingIfSmallAsync(folder);
+            _ = PrepareNameSearchAsync();
         }
         else if (page == ContentSearchPage) ContentSearchBox.Focus();
         else if (page == OrganizePage)
@@ -206,6 +209,132 @@ public partial class MainWindow : Window
         else if (page == ProgramsPage) _ = ProgramsPage.OnShownAsync();
         else if (page == SystemInfoPage) _ = SystemInfoPage.OnShownAsync();
         else if (page == DeveloperPage) _ = DeveloperPage.OnShownAsync();
+    }
+
+    /// <summary>The global shortcut: name search, ready to type over the last query.</summary>
+    internal void ShowNameSearch()
+    {
+        FeatureNav.SelectedIndex = PageNameSearch;
+        Dispatcher.UIThread.Post(() =>
+        {
+            SearchBox.Focus();
+            SearchBox.SelectAll();
+        }, DispatcherPriority.Loaded);
+    }
+
+    /// <summary>First visit: the saved index if there is one, otherwise the browsed folder if it is small.</summary>
+    private async Task PrepareNameSearchAsync()
+    {
+        if (await RestoreIndexAsync()) return;
+        if (!_nameScopeExplicit && _selectedRoots is [var folder] && !_index.IsIndexing && !_index.CoversFolder(folder))
+            await StartIndexingIfSmallAsync(folder);
+    }
+
+    private static string IndexSnapshotPath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Grepdesk", "index", "names.gdidx");
+
+    /// <summary>
+    /// Loads the index of the last scan so search works at once, then checks it against
+    /// the disk in the background. Runs once per window; false if nothing was loaded now.
+    /// </summary>
+    private async Task<bool> RestoreIndexAsync()
+    {
+        if (_indexRestore is { } earlier)
+        {
+            await earlier;
+            return false;
+        }
+        // A scan already ran or is running (this window was opened for a folder): that is what the user wants to see.
+        if (!Settings.RememberIndex || _nameScopeExplicit || _index.Count > 0 || _index.IsIndexing || !File.Exists(IndexSnapshotPath))
+            return false;
+
+        SetStatus(StatusText, () => Loc.Get("IndexLoading"));
+        _indexRestore = _index.LoadSnapshotAsync(IndexSnapshotPath, _indexCts.Token);
+        if (!await _indexRestore) return false;
+
+        SessionTrail.Note($"saved index loaded: {_index.Count} entries");
+        if (!_nameScopeExplicit) // else the user chose something while it loaded
+        {
+            _nameScopeExplicit = _saveIndex = true;
+            _searchScopeFolder = null;
+            _selectedRoots = Settings.SavedIndexIsWholePc ? null : _index.Roots.ToList();
+            _scopeChosen = true;
+            UpdateScopeText();
+            ReindexButton.IsEnabled = true;
+        }
+        _ = RefreshIndexAsync(_indexCts.Token);
+        await Search(SearchBox.Text ?? "");
+        return true;
+    }
+
+    private async Task RefreshIndexAsync(CancellationToken token)
+    {
+        if (!await _index.RefreshAsync(token) || token.IsCancellationRequested) return;
+
+        SessionTrail.Note($"saved index refreshed: {_index.Count} entries");
+        SaveIndex();
+        // Show what changed, unless the user is already working with the list.
+        if (ResultsList.SelectedItem is null && _results.Count <= PageSize) await Search(_lastQuery);
+        else UpdateNameStatus(_lastQuery);
+    }
+
+    private async void SaveIndex()
+    {
+        // A quick scan of the browsed folder must not replace a saved whole-PC index.
+        if (!Settings.RememberIndex || !_saveIndex) return;
+        try
+        {
+            var wholePc = _selectedRoots is null;
+            await _index.SaveSnapshotAsync(IndexSnapshotPath, _indexCts.Token);
+            if (Settings.SavedIndexIsWholePc == wholePc) return;
+            Settings.SavedIndexIsWholePc = wholePc;
+            Settings.Save();
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            ErrorLog.Write(ex, "Saving the name index"); // search works as before, only the next start is slower
+        }
+    }
+
+    private void InitSearchSettings()
+    {
+        RememberIndexCheckBox.IsChecked = Settings.RememberIndex;
+        RememberIndexCheckBox.IsCheckedChanged += (_, _) =>
+        {
+            Settings.RememberIndex = RememberIndexCheckBox.IsChecked == true;
+            Settings.Save();
+            if (Settings.RememberIndex)
+            {
+                if (_index.Count > 0 && !_index.IsIndexing && !_index.IsStale) SaveIndex();
+                return;
+            }
+            try { File.Delete(IndexSnapshotPath); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { ErrorLog.Write(ex, "Deleting the saved index"); }
+        };
+
+        BackgroundOptions.IsVisible = Startup.BackgroundMode.IsSupported;
+        BackgroundCheckBox.IsChecked = HotkeyBox.IsEnabled = Settings.KeepInBackground;
+        HotkeyBox.ItemsSource = HotkeyGesture.Choices;
+        HotkeyBox.SelectedItem = HotkeyGesture.Parse(Settings.SearchHotkey);
+        BackgroundCheckBox.IsCheckedChanged += (_, _) =>
+        {
+            Settings.KeepInBackground = HotkeyBox.IsEnabled = BackgroundCheckBox.IsChecked == true;
+            ApplyBackground();
+        };
+        HotkeyBox.SelectionChanged += (_, _) =>
+        {
+            if (HotkeyBox.SelectedItem is not HotkeyGesture gesture) return;
+            Settings.SearchHotkey = gesture.ToString();
+            ApplyBackground();
+        };
+        HotkeyTakenText.IsVisible = App.Commands is { HotkeyWorks: false };
+
+        void ApplyBackground()
+        {
+            Settings.Save();
+            HotkeyTakenText.IsVisible = App.Commands?.ApplyBackgroundMode() == false;
+        }
     }
 
     /// <summary>
@@ -238,6 +367,7 @@ public partial class MainWindow : Window
             Settings.Save();
 
             Loc.Load(Settings.Language ?? LocalizationService.DetectSystemLanguage());
+            App.Commands?.ApplyBackgroundMode(); // the tray menu's texts
             ApplyLanguage();
             RefreshExplorerMenuLabels();
         };
@@ -346,6 +476,15 @@ public partial class MainWindow : Window
             ShowPreviewHint.Text = Loc.Get("ShowPreviewHint");
             DeveloperModeCheckBox.Content = Loc.Get("DeveloperMode");
             DeveloperModeHint.Text = Loc.Get("DeveloperModeHint");
+
+            // Settings: search and background
+            SearchSettingsHeader.Text = Loc.Get("SearchSettingsHeader");
+            RememberIndexCheckBox.Content = Loc.Get("RememberIndex");
+            RememberIndexHint.Text = Loc.Get("RememberIndexHint");
+            BackgroundCheckBox.Content = Loc.Get("KeepInBackground");
+            BackgroundHint.Text = Loc.Get("KeepInBackgroundHint");
+            HotkeyLabel.Text = Loc.Get("SearchHotkey");
+            HotkeyTakenText.Text = Loc.Get("SearchHotkeyTaken");
 
             // Settings: Explorer integration
             var isWindows = OperatingSystem.IsWindows();
@@ -807,7 +946,7 @@ public partial class MainWindow : Window
 
         _searchScopeFolder = null;
         _selectedRoots = paths;
-        _nameScopeExplicit = true;
+        _nameScopeExplicit = _saveIndex = true;
         Settings.LastNameSearchFolder = paths[0];
         Settings.Save();
         await StartIndexingAsync();
@@ -835,6 +974,7 @@ public partial class MainWindow : Window
 
         _searchScopeFolder = null;
         _selectedRoots = [folder];
+        _saveIndex = false;
         await StartIndexingAsync();
     }
 
@@ -842,7 +982,7 @@ public partial class MainWindow : Window
     {
         _searchScopeFolder = null;
         _selectedRoots = null;
-        _nameScopeExplicit = true;
+        _nameScopeExplicit = _saveIndex = true;
         await StartIndexingAsync();
     }
 
@@ -856,7 +996,10 @@ public partial class MainWindow : Window
         UpdateScopeText();
         ClearNameResults();
 
-        await _index.BuildIndexAsync(_selectedRoots, _indexCts.Token);
+        var token = _indexCts.Token;
+        if (_indexRestore is { } restoring) await restoring; // cancelled above; done in a moment
+        if (token.IsCancellationRequested) return; // another scan was asked for meanwhile
+        await _index.BuildIndexAsync(_selectedRoots, token);
         await Search(SearchBox.Text ?? "");
     }
 
@@ -955,7 +1098,8 @@ public partial class MainWindow : Window
             (true, false) => Loc.Get("AllItemsCount", total),
             (false, true) => Loc.Get("ResultsShowingTop", total, query, shown),
             (false, false) => Loc.Get("ResultsCount", total, query),
-        } + (filtered ? Loc.Get("FilteredSuffix") : ""));
+        } + (filtered ? Loc.Get("FilteredSuffix") : "")
+          + (_index.IsStale ? Loc.Get("IndexStaleSuffix", _index.ScannedAtUtc.ToLocalTime()) : ""));
         UpdateShowMoreButton();
     }
 
@@ -1199,7 +1343,7 @@ public partial class MainWindow : Window
         // A whole-PC (or whole-drive) scan from the name search page already has
         // everything the disk page needs; reuse it instead of scanning again.
         _driveScans.FindExisting = root =>
-            !_index.IsIndexing && _index.Count > 0
+            !_index.IsIndexing && !_index.IsStale && _index.Count > 0 // a saved index may list files that are gone
             && _index.Roots.Any(r => string.Equals(r, root, StringComparison.OrdinalIgnoreCase))
                 ? _index
                 : null;
@@ -1257,6 +1401,7 @@ public partial class MainWindow : Window
         BrowsePage.CurrentFolderChanged += OnBrowseFolderChanged;
         BrowsePage.SearchRequested += async (folder, query) =>
         {
+            await RestoreIndexAsync(); // it may already cover the folder
             _nameScopeExplicit = true;
             FeatureNav.SelectedIndex = PageNameSearch;
             _contentSearchFolder = folder;
@@ -1282,6 +1427,7 @@ public partial class MainWindow : Window
 
             _searchScopeFolder = null;
             _selectedRoots = [folder];
+            _saveIndex = false;
             await StartIndexingAsync();
         };
         BrowsePage.Removed += paths =>

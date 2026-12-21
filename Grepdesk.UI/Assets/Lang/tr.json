@@ -993,5 +993,20 @@
   "DevScanningLocalProjects": "Git dışındaki yerel projeler taranıyor...",
   "DevLocalProjectsFound": "{0:N0} yerel proje bulundu",
   "DevNoGitBadge": "Git Yok",
-  "DevSortOldest": "En Eski Önce"
+  "DevSortOldest": "En Eski Önce",
+  "SearchSettingsHeader": "Arama ve arka plan",
+  "RememberIndex": "Arama indeksini hatırla",
+  "RememberIndexHint": "Son taramadaki dosya adları, boyutları ve tarihleri bu bilgisayarda saklanır; yeniden başlatınca disk tekrar kontrol edilirken arama hemen çalışır.",
+  "KeepInBackground": "Arka planda çalışmaya devam et",
+  "KeepInBackgroundHint": "Pencereyi kapatınca Grepdesk, arama indeksi bellekte kalacak şekilde sistem tepsisinde durur. Çıkmak için tepsi simgesinin menüsünü kullan.",
+  "SearchHotkey": "Her yerden ara:",
+  "SearchHotkeyTaken": "Bu kısayolu başka bir program kullanıyor. Farklı bir tane seç.",
+  "TrayOpen": "Grepdesk'i aç",
+  "TraySearch": "Dosya ara",
+  "TrayExit": "Çıkış",
+  "IndexLoading": "Kayıtlı indeks yükleniyor…",
+  "IndexStaleSuffix": " · {0:g} tarihli kayıt, değişiklikler kontrol ediliyor…",
+  "BrowseUndoTrash": "{0:N0} öğe Geri Dönüşüm Kutusu'ndan geri getirildi",
+  "BrowseUndoMove": "{0:N0} öğe eski yerine taşındı",
+  "BrowseUndoOthers": "(Diğer {0:N0} öğe geri getirildi.)"
 }

@@ -35,6 +35,7 @@ python build.py test               # Run tests
 python build.py publish            # Publish self-contained binaries
 python build.py installer          # Compile setup.iss into Setup.exe (Windows)
 python build.py portable           # Package publish folder into a portable archive
+python build.py winget             # Write winget manifests for the installer in Output/
 python build.py clean              # Clean bin, obj, and publish folders
 
 # Target a specific OS
@@ -138,6 +139,19 @@ The resulting zip will be saved in `Output\`.
 
 ---
 
+### Step 2.4: winget Package
+
+winget installs the Setup exe from the GitHub release, and checks its hash. After uploading the release:
+
+```powershell
+python build.py winget
+winget validate --manifest Output\winget\manifests\f\FurkanKirat\Grepdesk\X.Y.Z
+```
+
+Run it on the **same** `Setup.exe` that was uploaded; a rebuilt one has another hash. Then open a pull request that adds the generated folder to [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs).
+
+---
+
 ## 3. Versioning & Release Checklist
 
 Version numbers are defined in a single place: [`Directory.Build.props`](../Directory.Build.props).
@@ -152,6 +166,10 @@ When preparing a release:
 1. Update `<Version>` in `Directory.Build.props`.
 2. Update [`ROADMAP.md`](ROADMAP.md) / changelog.
 3. Follow the steps in [`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md).
+
+---
+
+Every push to `main` and every pull request is built and tested on Windows and Linux by [`.github/workflows/ci.yml`](../.github/workflows/ci.yml).
 
 ---
 

@@ -15,11 +15,28 @@ public class FileIndex : IDisposable
 {
     // path → lowercase name (for fast search) plus the metadata needed to sort
     // every match, not just the ones that end up on screen.
-    private readonly ConcurrentDictionary<string, IndexEntry> _index = new(StringComparer.OrdinalIgnoreCase);
+    private ConcurrentDictionary<string, IndexEntry> _index = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<FileSystemWatcher> _watchers = [];
     private long _isIndexing = 0;
+    private volatile bool _isStale;
+
+    // Which scan last saw an entry. A refresh bumps it, and whatever still carries
+    // an older number at the end is no longer on disk.
+    private volatile byte _generation;
+    private CancellationTokenSource? _refreshCts;
+    private Task _refresh = Task.CompletedTask;
 
     public bool IsIndexing => Interlocked.Read(ref _isIndexing) == 1;
+
+    /// <summary>
+    /// True while the entries come from a saved snapshot that hasn't been checked against
+    /// the disk yet. Good enough to search; not to decide what to delete.
+    /// </summary>
+    public bool IsStale => _isStale;
+
+    /// <summary>When the entries were last read from disk as a whole (UTC).</summary>
+    public DateTime ScannedAtUtc { get; private set; }
+
     public int Count => _index.Count;
 
     /// <summary>The folders (or drive roots) the last scan started from, normalized.</summary>
@@ -41,7 +58,11 @@ public class FileIndex : IDisposable
     {
         if (Interlocked.Exchange(ref _isIndexing, 1) == 1) return;
 
+        // Its workers write to the same dictionary; let them finish before clearing it.
+        await StopRefreshAsync();
+
         _index.Clear();
+        _isStale = false;
         StopWatchers();
 
         try
@@ -68,6 +89,7 @@ public class FileIndex : IDisposable
 
             if (!ct.IsCancellationRequested)
             {
+                ScannedAtUtc = DateTime.UtcNow;
                 if (watch)
                     StartWatchers(rootList);
                 ScanProgressChanged?.Invoke(new IndexProgress(_index.Count, 1.0));
@@ -78,6 +100,115 @@ public class FileIndex : IDisposable
         {
             Interlocked.Exchange(ref _isIndexing, 0);
         }
+    }
+
+    /// <summary>Saves the index so the next start can search right away. Safe while the watchers keep changing it.</summary>
+    public Task SaveSnapshotAsync(string path, CancellationToken ct = default)
+    {
+        var roots = Roots;
+        var scannedAt = ScannedAtUtc;
+        return Task.Run(() => IndexSnapshot.Write(path, roots, scannedAt, _index.Count, _index, ct), ct);
+    }
+
+    /// <summary>
+    /// Fills an empty index from a saved snapshot. False when there is none, it is
+    /// damaged, or a scan got there first; the index is then left empty (or to that scan).
+    /// The entries are <see cref="IsStale"/> until <see cref="RefreshAsync"/> has run.
+    /// </summary>
+    public async Task<bool> LoadSnapshotAsync(string path, CancellationToken ct = default)
+    {
+        if (!File.Exists(path) || Interlocked.Exchange(ref _isIndexing, 1) == 1) return false;
+        try
+        {
+            if (!_index.IsEmpty) return false;
+            try
+            {
+                var generation = _generation;
+                // Made for the right size at once: growing to millions of entries step by step takes longer than reading them.
+                (Roots, ScannedAtUtc) = await Task.Run(() => IndexSnapshot.Read(path,
+                    count => _index = new(Environment.ProcessorCount, count, StringComparer.OrdinalIgnoreCase),
+                    (p, entry) => _index[p] = entry with { Generation = generation }, ct), ct);
+                _isStale = true;
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or FormatException
+                                           or UnauthorizedAccessException or OperationCanceledException)
+            {
+                _index.Clear();
+                return false;
+            }
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _isIndexing, 0);
+        }
+    }
+
+    /// <summary>
+    /// Scans the same roots again while the current entries stay searchable: new and
+    /// changed items are updated in place and, at the end, those no longer found are
+    /// dropped. Returns false if it was cancelled or replaced by a new scan.
+    /// </summary>
+    public async Task<bool> RefreshAsync(CancellationToken ct = default)
+    {
+        if (IsIndexing || !_refresh.IsCompleted || Roots.Count == 0) return false;
+
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        _refreshCts = cts;
+        var roots = Roots.ToList();
+        var done = Task.Run(() => Refresh(roots, cts.Token));
+        _refresh = done;
+        try
+        {
+            return await done;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+        finally
+        {
+            if (ReferenceEquals(_refreshCts, cts)) _refreshCts = null;
+            cts.Dispose();
+        }
+    }
+
+    private bool Refresh(List<string> roots, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+
+        // Watch first: a change made while the scan is past that folder is then not missed.
+        StopWatchers();
+        var generation = unchecked(++_generation);
+        StartWatchers(roots);
+        if (ct.IsCancellationRequested) StopWatchers(); // disposed meanwhile
+        ct.ThrowIfCancellationRequested();
+
+        // A drive that isn't there now (unplugged) must not wipe its entries.
+        var reachable = roots.Where(Directory.Exists).ToList();
+        if (reachable.Count < roots.Count) return false;
+
+        foreach (var root in roots) TryAdd(new DirectoryInfo(root));
+        // Background work next to whatever the user is doing: half the cores at most.
+        ParallelIndex(roots, 0, ct, Math.Max(2, Environment.ProcessorCount / 2), report: false);
+        ct.ThrowIfCancellationRequested();
+
+        foreach (var (path, entry) in _index)
+            if (entry.Generation != generation)
+                _index.TryRemove(new KeyValuePair<string, IndexEntry>(path, entry)); // only if untouched since
+
+        ComputeFolderSizes(ct, _index.Count, report: false);
+        ScannedAtUtc = DateTime.UtcNow;
+        _isStale = false;
+        return true;
+    }
+
+    private async Task StopRefreshAsync()
+    {
+        try { _refreshCts?.Cancel(); }
+        catch (ObjectDisposedException) { } // it finished just now
+        try { await _refresh; }
+        catch (Exception) { } // reported to whoever started it
     }
 
     private static long ComputeExpectedBytes(List<string> roots)
@@ -105,7 +236,7 @@ public class FileIndex : IDisposable
         return total;
     }
 
-    private void ParallelIndex(List<string> roots, long expectedBytes, CancellationToken ct)
+    private void ParallelIndex(List<string> roots, long expectedBytes, CancellationToken ct, int? workers = null, bool report = true)
     {
         const long TotalWeight = 1_000_000_000_000L;
         var queue = new ConcurrentQueue<(string Dir, long Weight)>();
@@ -117,7 +248,8 @@ public class FileIndex : IDisposable
                 queue.Enqueue((roots[i], perRoot + (i == 0 ? remainder : 0)));
         }
 
-        var threads = Math.Max(2, Environment.ProcessorCount - 1);
+        var threads = workers ?? Math.Max(2, Environment.ProcessorCount - 1);
+        var generation = _generation;
         long reported = 0;
         long completedWeight = 0;
         long scannedBytes = 0;
@@ -144,6 +276,7 @@ public class FileIndex : IDisposable
 
         void MaybeReport(long count, bool force = false)
         {
+            if (!report) return;
             var now = Environment.TickCount64;
             var prev = Volatile.Read(ref lastReportTick);
             if (!force && now - prev < 120) return;
@@ -177,7 +310,10 @@ public class FileIndex : IDisposable
                     // OS returns size and timestamps with each entry for free.
                     foreach (var info in new DirectoryInfo(dir).EnumerateFileSystemInfos())
                     {
-                        var entry = IndexEntry.From(info);
+                        var entry = IndexEntry.From(info) with { Generation = generation };
+                        // Refreshing: keep showing the folder's last known size until it is added up again.
+                        if (!report && entry.IsDirectory && _index.TryGetValue(info.FullName, out var known))
+                            entry = entry with { Size = known.Size };
                         _index[info.FullName] = entry;
 
                         if (info is DirectoryInfo)
@@ -237,7 +373,7 @@ public class FileIndex : IDisposable
     /// is complete before it is added to the folder above.
     /// Totals are as of the scan; the watchers keep names current, not sizes.
     /// </summary>
-    private void ComputeFolderSizes(CancellationToken ct, int indexedFiles)
+    private void ComputeFolderSizes(CancellationToken ct, int indexedFiles, bool report = true)
     {
         var totals = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
 
@@ -267,7 +403,7 @@ public class FileIndex : IDisposable
             if (total > 0 && Path.GetDirectoryName(folder) is { } parent && _index.ContainsKey(parent))
                 totals[parent] = totals.GetValueOrDefault(parent) + total;
 
-            if ((i & 0xFFF) == 0 && folders.Count > 0)
+            if (report && (i & 0xFFF) == 0 && folders.Count > 0)
             {
                 var now = Environment.TickCount64;
                 if (now - lastReport >= 120)
@@ -510,7 +646,7 @@ public class FileIndex : IDisposable
 
                 w.Error += (_, e) => { }; // silently ignore watcher errors
 
-                _watchers.Add(w);
+                lock (_watchers) _watchers.Add(w);
             }
             catch { }
         }
@@ -532,7 +668,7 @@ public class FileIndex : IDisposable
         {
             if (!info.Exists) return;
 
-            var entry = IndexEntry.From(info);
+            var entry = IndexEntry.From(info) with { Generation = _generation };
             // A folder's own timestamp changes when its contents do; keep the rolled-up size.
             if (entry.IsDirectory && _index.TryGetValue(info.FullName, out var old))
                 entry = entry with { Size = old.Size };
@@ -544,16 +680,24 @@ public class FileIndex : IDisposable
 
     private void StopWatchers()
     {
-        foreach (var w in _watchers) w.Dispose();
-        _watchers.Clear();
+        lock (_watchers)
+        {
+            foreach (var w in _watchers) w.Dispose();
+            _watchers.Clear();
+        }
     }
 
-    public void Dispose() => StopWatchers();
+    public void Dispose()
+    {
+        try { _refreshCts?.Cancel(); }
+        catch (ObjectDisposedException) { }
+        StopWatchers();
+    }
 }
 
 // Kept small on purpose: a whole-disk scan holds millions of these. The name
 // isn't stored, it is the tail of the dictionary key (the full path).
-internal readonly record struct IndexEntry(bool IsDirectory, long Size, DateTime Modified, bool IsCloudOnly = false)
+internal readonly record struct IndexEntry(bool IsDirectory, long Size, DateTime Modified, bool IsCloudOnly = false, byte Generation = 0)
 {
     // Not in the FileAttributes enum: set on OneDrive/iCloud placeholders whose
     // contents live only online. Their Length is the logical size, but they

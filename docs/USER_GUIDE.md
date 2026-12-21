@@ -41,6 +41,8 @@ An everyday folder browser designed for speed and keyboard navigation:
 ### 🔍 2. File Name Search (`Ctrl+2`)
 Find files and folders across a single directory, dropped folders, or your entire PC:
 - **Instant Results**: Debounced search updates as you type and highlights the matched substring in each file name.
+- **Works Right After a Restart**: The index of the last scan is saved on your PC. It is loaded the next time you open this page, and checked against the disk in the background; the status line says so until that is done. Turn it off (and delete the saved index) in **Settings → Search and background**.
+- **Search From Anywhere** (Windows): Turn on **Keep running in the background** in the same place. Closing the window then leaves Grepdesk in the tray, and `Ctrl+Alt+Space` (or another shortcut you pick) opens search from any program. Quit from the tray icon's menu.
 - **Browse All**: Leave the search box empty to browse all indexed items (useful with **Sort: Size (largest first)** to spot the biggest files or folders).
 - **Folder Sizes Included**: Every folder entry displays the rolled-up total size of all files beneath it.
 - **Filters**: Filter by **Category** (*All, Folders, Documents, Images, Code, Archives, Videos, Audio, Other*), **Minimum Size**, and **Modified Date** (*Last 24 hours, Last 7 days, Last 30 days, Last year*).
@@ -156,6 +158,7 @@ Grepdesk.UI.exe --unregister
 | Shortcut | Action |
 | :--- | :--- |
 | `Ctrl+1` … `Ctrl+6` | Switch between **Files**, **File Name Search**, **Content Search**, **Disk Usage**, **Free Up Space**, and **Organize** |
+| `Ctrl+Alt+Space` | Bring up **File Name Search** from any program (when **Keep running in the background** is on; the shortcut can be changed) |
 | `Ctrl+,` | Open **Settings** |
 | `Ctrl+F` | Focus the search box (or the folder filter box on the **Files** page) |
 | `F5` | Refresh current folder or rescan index |
@@ -174,7 +177,7 @@ Grepdesk.UI.exe --unregister
 | `Ctrl+Shift+S` | Calculate sizes for all subfolders in the current folder |
 | `F2` | Rename selected item |
 | `Ctrl+Shift+N` | Create new folder |
-| `Ctrl+Z` | Undo the last rename or new folder (a new folder is removed only if still empty) |
+| `Ctrl+Z` | Undo the last rename, new file or folder (removed only if still empty), move, or delete (restored from the Recycle Bin; Windows). Never overwrites: if something has taken the old place, it stays where it is |
 | `Alt+Enter` | Properties of the selected item or the open folder (Windows) |
 
 In the folder list, drag the left edge of the **Date modified**, **Type** or **Size** header to change that column's width (double-click the edge to reset it). The widths are remembered.
@@ -231,6 +234,9 @@ In the file viewer, **Alt+←** / **Alt+→** (or the ‹ › buttons) open the 
 - **Settings File**:
   - Windows: `%APPDATA%\Grepdesk\settings.json`
   - Linux: `~/.config/Grepdesk/settings.json`
+- **Saved Search Index**:
+  - Windows: `%LOCALAPPDATA%\Grepdesk\index\names.gdidx`
+  - Linux / macOS: `~/.local/share/Grepdesk/index/names.gdidx`
 - **Error Logs & Crash Trails**:
   - Windows: `%LOCALAPPDATA%\Grepdesk\logs\` (click **Open log folder** under **Settings → About**)
   - Linux / macOS: `~/.local/share/Grepdesk/logs/`

@@ -535,6 +535,29 @@
                         </StackPanel>
                     </Border>
 
+                    <!-- Search index and background mode -->
+                    <Border Classes="card" Padding="16,14">
+                        <StackPanel Spacing="10">
+                            <TextBlock x:Name="SearchSettingsHeader" Classes="sectionTitle"/>
+                            <StackPanel>
+                                <CheckBox x:Name="RememberIndexCheckBox"/>
+                                <TextBlock x:Name="RememberIndexHint" Classes="hint" Margin="28,-4,0,0"/>
+                            </StackPanel>
+                            <StackPanel x:Name="BackgroundOptions" Spacing="6">
+                                <StackPanel>
+                                    <CheckBox x:Name="BackgroundCheckBox"/>
+                                    <TextBlock x:Name="BackgroundHint" Classes="hint" Margin="28,-4,0,0"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Spacing="10" Margin="28,0,0,0">
+                                    <TextBlock x:Name="HotkeyLabel" VerticalAlignment="Center"/>
+                                    <ComboBox x:Name="HotkeyBox" MinWidth="180"/>
+                                </StackPanel>
+                                <TextBlock x:Name="HotkeyTakenText" Classes="hint" Foreground="#f38ba8"
+                                           Margin="28,0,0,0" IsVisible="False"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
                     <!-- Keyboard shortcuts (rows filled in code from the same table the key handler uses) -->
                     <Border Classes="card" Padding="16,14">
                         <StackPanel Spacing="10">

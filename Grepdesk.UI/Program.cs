@@ -16,6 +16,7 @@ class Program
         // off before the exe is deleted, so nothing is left pointing at it.
         if (args is ["--unregister"])
         {
+            StopRunningInstance();
             if (PlatformShellFactory.CreateShellIntegration() is { } shell)
                 foreach (var feature in Enum.GetValues<ShellFeature>())
                     shell.Disable(feature);
@@ -49,6 +50,24 @@ class Program
         finally
         {
             host?.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Asks a running Grepdesk to quit, and waits a little. It may be in the tray,
+    /// where the user can't see that it still holds the files being removed.
+    /// </summary>
+    private static void StopRunningInstance()
+    {
+        using (var free = SingleInstanceHost.TryAcquire())
+            if (free is not null) return;
+
+        SingleInstanceHost.TrySend(new AppCommand(CommandKind.Exit, []));
+        for (var i = 0; i < 20; i++)
+        {
+            Thread.Sleep(250);
+            using var host = SingleInstanceHost.TryAcquire();
+            if (host is not null) return;
         }
     }
 

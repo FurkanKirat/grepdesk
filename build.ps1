@@ -7,7 +7,7 @@
     for Grepdesk across target operating systems.
 
 .PARAMETER Action
-    The action to execute: all, build, test, publish, installer, portable, clean. Default is 'all'.
+    The action to execute: all, build, test, publish, installer, portable, winget, clean. Default is 'all'.
 
 .PARAMETER OS
     Target operating system: current (default), windows, linux, macos.
@@ -34,7 +34,7 @@
 
 [CmdletBinding()]
 param(
-    [ValidateSet("all", "build", "test", "publish", "installer", "portable", "clean")]
+    [ValidateSet("all", "build", "test", "publish", "installer", "portable", "winget", "clean")]
     [string]$Action = "all",
 
     [string]$OS = "current",
