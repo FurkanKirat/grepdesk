@@ -43,8 +43,9 @@ order within each section.
   microsoft/winget-pkgs.
 - [x] **Startup of the index.** Saved to disk and loaded on the next start, then
   checked against the disk in the background.
-- [ ] **Memory of the index.** A full-disk scan holds ~2 GB for ~3.5M entries. Use a
-  more compact layout (e.g. interned parent folders, struct arrays).
+- [x] **Memory of the index.** ~60 bytes per entry instead of ~330 (`IndexStore`), and
+  the result list keeps entry numbers instead of every path: 2.5M entries in the
+  tray take ~440 MB in all, down from ~2.1 GB.
 - [x] **Manual test checklist** ([RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md)) for each release: keyboard shortcuts, drag
   and drop, delete / move / undo flows, Organize, Free Up Space. These have
   no automated UI tests.

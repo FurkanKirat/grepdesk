@@ -1,7 +1,9 @@
 using System;
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Enumeration;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -13,9 +15,15 @@ public readonly record struct IndexProgress(int IndexedFiles, double Fraction);
 
 public class FileIndex : IDisposable
 {
-    // path → lowercase name (for fast search) plus the metadata needed to sort
-    // every match, not just the ones that end up on screen.
-    private ConcurrentDictionary<string, IndexEntry> _index = new(StringComparer.OrdinalIgnoreCase);
+    // Replaced as a whole by a new scan, a loaded snapshot or a clean-up (Compact). Those
+    // take the old one's gate, so a watcher can't write to a store that is being left behind.
+    private volatile IndexStore _store = new();
+    private static readonly TimeSpan CatchUpDelay = TimeSpan.FromSeconds(30), CatchUpInterval = TimeSpan.FromMinutes(10);
+    private readonly CancellationTokenSource _disposed = new();
+    private int _catchUpPlanned;
+    private int _missed; // how often events were dropped
+
+    private bool _scanning; // workers hold entry numbers: the store must not be compacted now
     private readonly List<FileSystemWatcher> _watchers = [];
     private long _isIndexing = 0;
     private volatile bool _isStale;
@@ -37,12 +45,53 @@ public class FileIndex : IDisposable
     /// <summary>When the entries were last read from disk as a whole (UTC).</summary>
     public DateTime ScannedAtUtc { get; private set; }
 
-    public int Count => _index.Count;
+    public int Count => Swept().Live;
 
     /// <summary>The folders (or drive roots) the last scan started from, normalized.</summary>
     public IReadOnlyList<string> Roots { get; private set; } = [];
 
-    internal IEnumerable<KeyValuePair<string, IndexEntry>> Entries => _index;
+    internal IEnumerable<KeyValuePair<string, IndexEntry>> Entries
+    {
+        get
+        {
+            var store = Swept();
+            var scratch = new char[IndexStore.ScratchLength];
+            var count = store.Length;
+            for (var id = 0; id < count; id++)
+                if (!store[id].IsRemoved)
+                    yield return new(store.PathOf(id, scratch).ToString(), store.EntryOf(id));
+        }
+    }
+
+    /// <summary>The store, with the contents of deleted folders marked as deleted too.</summary>
+    private IndexStore Swept()
+    {
+        var store = _store;
+        if (store.NeedsSweep)
+            lock (store.Gate)
+                if (store.NeedsSweep) store.Sweep();
+        return store;
+    }
+
+    private void Replace(IndexStore store)
+    {
+        lock (_store.Gate) _store = store;
+    }
+
+    /// <summary>Runs a change on the current store, under its gate.</summary>
+    private void Change(Action<IndexStore> change)
+    {
+        while (true)
+        {
+            var store = _store;
+            lock (store.Gate)
+            {
+                if (store != _store) continue; // replaced while waiting
+                change(store);
+                return;
+            }
+        }
+    }
 
     public event Action<int>? ProgressChanged;   // indexed count
     public event Action<IndexProgress>? ScanProgressChanged;
@@ -58,12 +107,11 @@ public class FileIndex : IDisposable
     {
         if (Interlocked.Exchange(ref _isIndexing, 1) == 1) return;
 
-        // Its workers write to the same dictionary; let them finish before clearing it.
         await StopRefreshAsync();
 
-        _index.Clear();
-        _isStale = false;
         StopWatchers();
+        Replace(new IndexStore());
+        _isStale = false;
 
         try
         {
@@ -77,14 +125,13 @@ public class FileIndex : IDisposable
                 .ToList();
 
             Roots = rootList;
-            foreach (var root in rootList)
-                TryAdd(new DirectoryInfo(root));
-
             var expectedBytes = ComputeExpectedBytes(rootList);
             await Task.Run(() =>
             {
                 ParallelIndex(rootList, expectedBytes, ct);
-                ComputeFolderSizes(ct, _index.Count);
+                ct.ThrowIfCancellationRequested();
+                ScanProgressChanged?.Invoke(new IndexProgress(Count, 0.99));
+                Change(store => store.AddUpFolders());
             }, ct);
 
             if (!ct.IsCancellationRequested)
@@ -92,7 +139,7 @@ public class FileIndex : IDisposable
                 ScannedAtUtc = DateTime.UtcNow;
                 if (watch)
                     StartWatchers(rootList);
-                ScanProgressChanged?.Invoke(new IndexProgress(_index.Count, 1.0));
+                ScanProgressChanged?.Invoke(new IndexProgress(Count, 1.0));
                 IndexingComplete?.Invoke();
             }
         }
@@ -107,7 +154,7 @@ public class FileIndex : IDisposable
     {
         var roots = Roots;
         var scannedAt = ScannedAtUtc;
-        return Task.Run(() => IndexSnapshot.Write(path, roots, scannedAt, _index.Count, _index, ct), ct);
+        return Task.Run(() => IndexSnapshot.Write(path, roots, scannedAt, Swept(), ct), ct);
     }
 
     /// <summary>
@@ -120,21 +167,19 @@ public class FileIndex : IDisposable
         if (!File.Exists(path) || Interlocked.Exchange(ref _isIndexing, 1) == 1) return false;
         try
         {
-            if (!_index.IsEmpty) return false;
+            if (Count > 0) return false;
             try
             {
                 var generation = _generation;
-                // Made for the right size at once: growing to millions of entries step by step takes longer than reading them.
-                (Roots, ScannedAtUtc) = await Task.Run(() => IndexSnapshot.Read(path,
-                    count => _index = new(Environment.ProcessorCount, count, StringComparer.OrdinalIgnoreCase),
-                    (p, entry) => _index[p] = entry with { Generation = generation }, ct), ct);
+                var (store, roots, scannedAt) = await Task.Run(() => IndexSnapshot.Read(path, generation, ct), ct);
+                Replace(store);
+                (Roots, ScannedAtUtc) = (roots, scannedAt);
                 _isStale = true;
                 return true;
             }
             catch (Exception ex) when (ex is IOException or InvalidDataException or FormatException
                                            or UnauthorizedAccessException or OperationCanceledException)
             {
-                _index.Clear();
                 return false;
             }
         }
@@ -179,6 +224,7 @@ public class FileIndex : IDisposable
 
         // Watch first: a change made while the scan is past that folder is then not missed.
         StopWatchers();
+        var missed = Volatile.Read(ref _missed);
         var generation = unchecked(++_generation);
         StartWatchers(roots);
         if (ct.IsCancellationRequested) StopWatchers(); // disposed meanwhile
@@ -188,18 +234,18 @@ public class FileIndex : IDisposable
         var reachable = roots.Where(Directory.Exists).ToList();
         if (reachable.Count < roots.Count) return false;
 
-        foreach (var root in roots) TryAdd(new DirectoryInfo(root));
         // Background work next to whatever the user is doing: half the cores at most.
         ParallelIndex(roots, 0, ct, Math.Max(2, Environment.ProcessorCount / 2), report: false);
         ct.ThrowIfCancellationRequested();
 
-        foreach (var (path, entry) in _index)
-            if (entry.Generation != generation)
-                _index.TryRemove(new KeyValuePair<string, IndexEntry>(path, entry)); // only if untouched since
-
-        ComputeFolderSizes(ct, _index.Count, report: false);
+        Change(store =>
+        {
+            store.RemoveOlderThan(generation);
+            store.AddUpFolders();
+            CompactIfWorthIt(store);
+        });
         ScannedAtUtc = DateTime.UtcNow;
-        _isStale = false;
+        _isStale = Volatile.Read(ref _missed) != missed; // again, while scanning: another round follows
         return true;
     }
 
@@ -236,20 +282,53 @@ public class FileIndex : IDisposable
         return total;
     }
 
+    /// <summary>
+    /// Drops what removed entries still take up once that is a good part of the store. A
+    /// Grepdesk in the tray sees temporary files come and go for weeks.
+    /// </summary>
+    private void CompactIfWorthIt(IndexStore store)
+    {
+        if (!_scanning && store.Removed > Math.Max(50_000, store.Live / 4)) _store = store.Compact();
+    }
+
+    /// <summary>The roots that aren't inside another one: those are scanned with it.</summary>
+    private static List<string> Outermost(List<string> roots) =>
+        roots.Where((r, i) => !roots.Where((other, j) => j != i && PathUtil.IsSameOrInside(r, other)
+                                                         && (j < i || !PathUtil.IsSameOrInside(other, r))).Any()).ToList();
+
     private void ParallelIndex(List<string> roots, long expectedBytes, CancellationToken ct, int? workers = null, bool report = true)
     {
+        Change(_ => _scanning = true);
+        try { ScanAll(Outermost(roots), expectedBytes, ct, workers, report); }
+        finally { Change(_ => _scanning = false); }
+    }
+
+    /// <summary>One listed item; its name is in the worker's buffer.</summary>
+    private readonly record struct Listed(int NameStart, int NameLength, long Size, long ModifiedUtc, IndexStore.EntryFlags Flags, bool Walk);
+
+    // What DirectoryInfo.EnumerateFileSystemInfos() uses: hidden and system items included, errors thrown.
+    private static readonly EnumerationOptions Everything = new() { AttributesToSkip = 0, IgnoreInaccessible = false, MatchType = MatchType.Win32 };
+
+    private void ScanAll(List<string> roots, long expectedBytes, CancellationToken ct, int? workers, bool report)
+    {
         const long TotalWeight = 1_000_000_000_000L;
-        var queue = new ConcurrentQueue<(string Dir, long Weight)>();
+        var queue = new ConcurrentQueue<(int Id, string Dir, long Weight)>();
+        var generation = _generation;
+        var store = _store; // stays the same one while _scanning is set
         if (roots.Count > 0)
         {
             var perRoot = TotalWeight / roots.Count;
             var remainder = TotalWeight - perRoot * roots.Count;
             for (var i = 0; i < roots.Count; i++)
-                queue.Enqueue((roots[i], perRoot + (i == 0 ? remainder : 0)));
+            {
+                var modified = Directory.GetLastWriteTimeUtc(roots[i]).Ticks;
+                int id;
+                lock (store.Gate) id = store.Put(-1, roots[i], 0, modified, IndexStore.EntryFlags.Directory, generation);
+                queue.Enqueue((id, roots[i], perRoot + (i == 0 ? remainder : 0)));
+            }
         }
 
         var threads = workers ?? Math.Max(2, Environment.ProcessorCount - 1);
-        var generation = _generation;
         long reported = 0;
         long completedWeight = 0;
         long scannedBytes = 0;
@@ -301,36 +380,23 @@ public class FileIndex : IDisposable
             new ParallelOptions { MaxDegreeOfParallelism = threads, CancellationToken = ct },
             item =>
             {
-                var (dir, weight) = item;
-                List<string>? subDirs = null;
+                var (folder, dir, weight) = item;
+                List<(int Id, string Path)>? subDirs = null;
                 long dirBytes = 0;
+                // Per folder, but only names: no object or path string for each item.
+                var names = new ArrayBufferWriter<char>(1024);
+                var items = new List<Listed>();
                 try
                 {
                     // One enumeration gives both files and subfolders, and the
                     // OS returns size and timestamps with each entry for free.
-                    foreach (var info in new DirectoryInfo(dir).EnumerateFileSystemInfos())
+                    foreach (var listed in new FileSystemEnumerable<Listed>(dir, (ref FileSystemEntry e) => List(ref e, names), Everything))
                     {
-                        var entry = IndexEntry.From(info) with { Generation = generation };
-                        // Refreshing: keep showing the folder's last known size until it is added up again.
-                        if (!report && entry.IsDirectory && _index.TryGetValue(info.FullName, out var known))
-                            entry = entry with { Size = known.Size };
-                        _index[info.FullName] = entry;
+                        items.Add(listed);
+                        if ((listed.Flags & IndexStore.EntryFlags.Directory) != 0) continue;
 
-                        if (info is DirectoryInfo)
-                        {
-                            // Junctions and symlinks point at folders that are indexed
-                            // anyway (or loop back up the tree): list the link, don't
-                            // walk it, so nothing is found or counted twice.
-                            if (info.Attributes.HasFlag(FileAttributes.ReparsePoint) && info.LinkTarget is not null)
-                                continue;
-
-                            subDirs ??= [];
-                            subDirs.Add(info.FullName);
-                            continue;
-                        }
-
-                        if (!entry.IsCloudOnly && entry.Size > 0)
-                            dirBytes += entry.Size;
+                        if ((listed.Flags & IndexStore.EntryFlags.CloudOnly) == 0)
+                            dirBytes += listed.Size;
 
                         var count = Interlocked.Increment(ref reported);
                         if ((count & 0x3FF) == 0)
@@ -339,16 +405,29 @@ public class FileIndex : IDisposable
                 }
                 catch (UnauthorizedAccessException) { }
                 catch (IOException) { }
+
+                try
+                {
+                    lock (store.Gate)
+                    {
+                        foreach (var i in items)
+                        {
+                            var name = names.WrittenSpan.Slice(i.NameStart, i.NameLength);
+                            var id = store.Put(folder, name, i.Size, i.ModifiedUtc, i.Flags, generation);
+                            if (i.Walk) (subDirs ??= []).Add((id, Path.Join(dir, name)));
+                        }
+                    }
+                }
                 finally
                 {
                     if (subDirs is { Count: > 0 })
                     {
                         var childWeight = weight / (subDirs.Count + 1);
                         var selfWeight = weight - childWeight * subDirs.Count;
-                        foreach (var sub in subDirs)
+                        foreach (var (id, path) in subDirs)
                         {
                             Interlocked.Increment(ref pending);
-                            queue.Enqueue((sub, childWeight));
+                            queue.Enqueue((id, path, childWeight));
                         }
                         Interlocked.Add(ref completedWeight, selfWeight);
                     }
@@ -366,159 +445,87 @@ public class FileIndex : IDisposable
             });
     }
 
-    /// <summary>
-    /// Gives every folder the total size of the files beneath it. Each file
-    /// is added to its parent, then folders are visited deepest first (a
-    /// child path is always longer than its parent's), so each folder's total
-    /// is complete before it is added to the folder above.
-    /// Totals are as of the scan; the watchers keep names current, not sizes.
-    /// </summary>
-    private void ComputeFolderSizes(CancellationToken ct, int indexedFiles, bool report = true)
+    private static Listed List(ref FileSystemEntry e, ArrayBufferWriter<char> names)
     {
-        var totals = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var (path, entry) in _index)
+        var start = names.WrittenCount;
+        names.Write(e.FileName);
+        var modified = e.LastWriteTimeUtc.UtcTicks;
+        if (!e.IsDirectory)
         {
-            // Online-only cloud files take no disk space, so they do not count toward folder totals.
-            if (entry.IsDirectory || entry.Size == 0 || entry.IsCloudOnly) continue;
-            if (Path.GetDirectoryName(path) is { } parent)
-                totals[parent] = totals.GetValueOrDefault(parent) + entry.Size;
+            var cloud = IndexEntry.IsOnlineOnly(e.Attributes);
+            return new Listed(start, e.FileName.Length, e.Length, modified, cloud ? IndexStore.EntryFlags.CloudOnly : 0, Walk: false);
         }
 
-        var folders = _index.Where(kv => kv.Value.IsDirectory)
-            .Select(kv => kv.Key)
-            .OrderByDescending(p => p.Length)
-            .ToList();
-
-        var lastReport = Environment.TickCount64;
-        for (var i = 0; i < folders.Count; i++)
-        {
-            ct.ThrowIfCancellationRequested();
-            var folder = folders[i];
-
-            var total = totals.GetValueOrDefault(folder);
-            if (_index.TryGetValue(folder, out var entry))
-                _index[folder] = entry with { Size = total };
-
-            if (total > 0 && Path.GetDirectoryName(folder) is { } parent && _index.ContainsKey(parent))
-                totals[parent] = totals.GetValueOrDefault(parent) + total;
-
-            if (report && (i & 0xFFF) == 0 && folders.Count > 0)
-            {
-                var now = Environment.TickCount64;
-                if (now - lastReport >= 120)
-                {
-                    lastReport = now;
-                    ScanProgressChanged?.Invoke(new IndexProgress(indexedFiles, 0.95 + 0.04 * (i + 1) / folders.Count));
-                }
-            }
-        }
+        // Junctions and symlinks point at folders that are indexed anyway (or loop back
+        // up the tree): list the link, don't walk it, so nothing is found or counted twice.
+        var isLink = e.Attributes.HasFlag(FileAttributes.ReparsePoint) && new DirectoryInfo(e.ToFullPath()).LinkTarget is not null;
+        return new Listed(start, e.FileName.Length, 0, modified, IndexStore.EntryFlags.Directory, Walk: !isLink);
     }
 
     /// <summary>Direct children (files and folders) of an indexed folder.</summary>
     public List<SearchResult> ChildrenOf(string folder, CancellationToken ct = default)
     {
-        var parent = Path.TrimEndingDirectorySeparator(folder);
-        var prefixLength = parent.EndsWith(Path.DirectorySeparatorChar) ? parent.Length : parent.Length + 1; // "C:\" vs "C:\a"
+        var store = Swept();
+        int parent;
+        lock (store.Gate) parent = store.Find(PathUtil.Normalize(folder));
+
         var children = new List<SearchResult>();
-        var scanned = 0;
-
-        foreach (var (path, e) in _index)
+        if (parent < 0) return children;
+        var scratch = new char[IndexStore.ScratchLength];
+        var count = store.Length;
+        for (var id = parent + 1; id < count; id++)
         {
-            if ((++scanned & 0xFFFF) == 0) ct.ThrowIfCancellationRequested();
-
-            if (path.Length > prefixLength
-                && path.StartsWith(parent, StringComparison.OrdinalIgnoreCase)
-                && path[prefixLength - 1] == Path.DirectorySeparatorChar
-                && path.IndexOf(Path.DirectorySeparatorChar, prefixLength) < 0)
-            {
-                children.Add(new SearchResult(path, e.IsDirectory, e.Size, e.Modified));
-            }
+            if ((id & 0xFFFF) == 0) ct.ThrowIfCancellationRequested();
+            ref var node = ref store[id];
+            if (node.Parent == parent && !node.IsRemoved) children.Add(store.ResultOf(id, scratch));
         }
         return children;
     }
 
-    // The name is the end of the key; matching on that span avoids keeping a
-    // second string per entry (millions of them on a whole-disk scan).
-    private static ReadOnlySpan<char> NameOf(string path)
+    /// <summary>The name to match and sort by. A root's is the end of its path, or all of it for a drive ("C:\").</summary>
+    internal static ReadOnlySpan<char> FileNameOf(IndexStore store, int id, Span<char> scratch)
     {
-        var name = Path.GetFileName(path.AsSpan());
-        return name.IsEmpty ? path.AsSpan() : name; // drive roots ("C:\") have no file name
+        var name = store.NameOf(id, scratch);
+        if (store[id].Parent >= 0) return name;
+        var last = Path.GetFileName(name);
+        return last.IsEmpty ? name : last;
     }
 
     /// <summary>Drops a path (and, for a folder, everything under it) after it was deleted from Grepdesk.</summary>
     public void Remove(string path) => RemoveMany([path], []);
 
     /// <summary>
-    /// Drops many deleted paths in a single pass over the index. The folder
-    /// prefixes are sorted and de-nested, so for each entry one binary search
-    /// finds the only prefix that could contain it: about log2(n) comparisons,
-    /// no allocations, whatever the number of paths removed.
+    /// Drops many deleted paths: each is looked up by name, then one pass over the index
+    /// marks what was inside them, whatever their number.
     /// </summary>
     /// <param name="removed">Gone entirely: the path and everything under it.</param>
     /// <param name="emptied">Folders that still exist but whose contents are gone.</param>
     public void RemoveMany(IEnumerable<string> removed, IEnumerable<string> emptied, CancellationToken ct = default)
     {
-        var comparer = StringComparer.OrdinalIgnoreCase;
-        var sep = Path.DirectorySeparatorChar;
-
-        var gone = new HashSet<string>(removed.Select(PathUtil.Normalize), comparer);
+        var gone = removed.Select(PathUtil.Normalize).ToList();
         var cleared = emptied.Select(PathUtil.Normalize).ToList();
-        if (gone.Count == 0 && cleared.Count == 0) return;
+        ct.ThrowIfCancellationRequested();
 
-        // "C:\a\"-style prefixes. Sorted, a nested prefix comes right after its
-        // parent and is dropped, leaving prefixes none of which contains another.
-        var prefixes = new List<string>();
-        foreach (var prefix in gone.Concat(cleared)
-                     .Select(p => p.EndsWith(sep) ? p : p + sep)
-                     .Order(comparer))
+        Change(store =>
         {
-            if (prefixes.Count == 0 || !prefix.StartsWith(prefixes[^1], StringComparison.OrdinalIgnoreCase))
-                prefixes.Add(prefix);
-        }
-        var sorted = prefixes.ToArray();
+            foreach (var path in gone)
+                if (store.Find(path) is >= 0 and var id) store.Remove(id);
 
-        var removedBytesByParent = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
-        void RecordRemoved(string path, IndexEntry entry)
-        {
-            if (!entry.IsDirectory && !entry.IsCloudOnly && entry.Size > 0 && Path.GetDirectoryName(path) is { } parent)
-                removedBytesByParent[parent] = removedBytesByParent.GetValueOrDefault(parent) + entry.Size;
-        }
-
-        var scanned = 0;
-        foreach (var key in _index.Keys)
-        {
-            if ((++scanned & 0xFFFF) == 0) ct.ThrowIfCancellationRequested();
-
-            if (gone.Contains(key))
+            HashSet<int>? empty = null;
+            foreach (var path in cleared)
             {
-                if (_index.TryRemove(key, out var entry)) RecordRemoved(key, entry);
-                continue;
+                if (store.Find(path) is not (>= 0 and var id) || !store[id].IsDirectory) continue;
+                store.AddToFolders(id, -store[id].Size);
+                store[id].Size = 0;
+                (empty ??= []).Add(id);
             }
-
-            // With disjoint prefixes, only the greatest prefix <= key can be an ancestor of it.
-            var i = Array.BinarySearch(sorted, key, comparer);
-            if (i < 0) i = ~i - 1;
-            if (i >= 0 && key.Length > sorted[i].Length && key.StartsWith(sorted[i], StringComparison.OrdinalIgnoreCase))
-            {
-                if (_index.TryRemove(key, out var entry)) RecordRemoved(key, entry);
-            }
-        }
-
-        foreach (var (dir, bytes) in removedBytesByParent)
-        {
-            var cur = dir;
-            while (cur is not null)
-            {
-                if (_index.TryGetValue(cur, out var folderEntry) && folderEntry.IsDirectory)
-                    _index[cur] = folderEntry with { Size = Math.Max(0, folderEntry.Size - bytes) };
-                cur = Path.GetDirectoryName(cur);
-            }
-        }
+            if (empty is not null || store.NeedsSweep) store.Sweep(empty);
+            CompactIfWorthIt(store);
+        });
     }
 
     // Yields folders from the queue until it is empty and no folder is still being listed.
-    private static IEnumerable<(string Dir, long Weight)> PartitionQueue(ConcurrentQueue<(string Dir, long Weight)> queue, Func<bool> finished, CancellationToken ct)
+    private static IEnumerable<(int Id, string Dir, long Weight)> PartitionQueue(ConcurrentQueue<(int Id, string Dir, long Weight)> queue, Func<bool> finished, CancellationToken ct)
     {
         while (!ct.IsCancellationRequested)
         {
@@ -536,21 +543,60 @@ public class FileIndex : IDisposable
     /// the query is empty (browse mode: "largest files in this folder").
     /// Not capped: the caller sorts the full set before deciding how much to display.
     /// </summary>
-    public List<SearchResult> Search(string query, CancellationToken ct = default)
+    public List<SearchResult> Search(string query, CancellationToken ct = default) => Results(FindIn(null, query, null, ct));
+
+    /// <summary>
+    /// Like <see cref="Search"/>, but keeps only the entries' numbers, for a list that shows a page at a time.
+    /// </summary>
+    /// <param name="under">Only what is inside this folder; null for everything.</param>
+    /// <param name="filter">Asked for each entry whose name matches.</param>
+    public IndexMatches Find(string query, string? under = null, IndexRowFilter? filter = null, CancellationToken ct = default)
     {
-        var matchAll = string.IsNullOrWhiteSpace(query);
-        var results = new List<SearchResult>(matchAll ? _index.Count : 0);
+        var (store, ids) = FindIn(under, query, filter, ct);
+        return new IndexMatches(store, ids.ToArray());
+    }
 
-        var scanned = 0;
-        foreach (var kv in _index)
+    private static List<SearchResult> Results((IndexStore Store, List<int> Ids) found)
+    {
+        var scratch = new char[IndexStore.ScratchLength];
+        return found.Ids.ConvertAll(id => found.Store.ResultOf(id, scratch));
+    }
+
+    private (IndexStore Store, List<int> Ids) FindIn(string? folder, string query, IndexRowFilter? filter, CancellationToken ct)
+    {
+        var store = Swept();
+        var ids = new List<int>();
+        var count = store.Length;
+
+        var first = 0;
+        System.Collections.BitArray? inside = null;
+        if (folder is not null)
         {
-            if ((++scanned & 0xFFFF) == 0) ct.ThrowIfCancellationRequested();
-
-            var e = kv.Value;
-            if (matchAll || NameOf(kv.Key).Contains(query, StringComparison.OrdinalIgnoreCase))
-                results.Add(new SearchResult(kv.Key, e.IsDirectory, e.Size, e.Modified));
+            int top;
+            lock (store.Gate) top = store.Find(PathUtil.Normalize(folder));
+            if (top < 0) return (store, ids);
+            // A folder comes before what is in it, so one pass can carry this down the tree.
+            inside = new System.Collections.BitArray(count) { [top] = true };
+            first = top + 1;
         }
-        return results;
+
+        var matchAll = string.IsNullOrWhiteSpace(query);
+        var scratch = new char[IndexStore.ScratchLength];
+        for (var id = first; id < count; id++)
+        {
+            if ((id & 0xFFFF) == 0) ct.ThrowIfCancellationRequested();
+
+            ref var node = ref store[id];
+            if (node.IsRemoved) continue;
+            if (inside is not null)
+            {
+                if (node.Parent < 0 || !inside[node.Parent]) continue;
+                if (node.IsDirectory) inside[id] = true;
+            }
+            if (!matchAll && !FileNameOf(store, id, scratch).Contains(query, StringComparison.OrdinalIgnoreCase)) continue;
+            if (filter is null || filter(IndexRow.Of(store, id, scratch))) ids.Add(id);
+        }
+        return (store, ids);
     }
 
     /// <summary>True if the current index has finished scanning and covers <paramref name="folder"/>.</summary>
@@ -563,27 +609,8 @@ public class FileIndex : IDisposable
     /// <summary>
     /// Searches only entries strictly under <paramref name="folder"/> in the already-built index.
     /// </summary>
-    public List<SearchResult> SearchUnder(string folder, string query, CancellationToken ct = default)
-    {
-        var normalized = PathUtil.Normalize(folder);
-        var prefix = Path.EndsInDirectorySeparator(normalized) ? normalized : normalized + Path.DirectorySeparatorChar;
-        var matchAll = string.IsNullOrWhiteSpace(query);
-        var results = new List<SearchResult>();
-
-        var scanned = 0;
-        foreach (var kv in _index)
-        {
-            if ((++scanned & 0xFFFF) == 0) ct.ThrowIfCancellationRequested();
-
-            if (kv.Key.Length <= prefix.Length || !kv.Key.StartsWith(prefix, PathUtil.Comparison))
-                continue;
-
-            var e = kv.Value;
-            if (matchAll || NameOf(kv.Key).Contains(query, StringComparison.OrdinalIgnoreCase))
-                results.Add(new SearchResult(kv.Key, e.IsDirectory, e.Size, e.Modified));
-        }
-        return results;
-    }
+    public List<SearchResult> SearchUnder(string folder, string query, CancellationToken ct = default) =>
+        Results(FindIn(folder, query, null, ct));
 
     /// <summary>
     /// All indexed file (not directory) paths that live under any of the given root
@@ -593,9 +620,9 @@ public class FileIndex : IDisposable
     public IEnumerable<string> GetIndexedFilesUnder(IEnumerable<string> roots)
     {
         var rootList = roots.ToList();
-        foreach (var path in _index.Keys)
+        foreach (var (path, entry) in Entries)
         {
-            if (_index.TryGetValue(path, out var e) && e.IsDirectory) continue; // skip directory entries
+            if (entry.IsDirectory) continue; // skip directory entries
             if (rootList.Any(r => path.StartsWith(r, StringComparison.OrdinalIgnoreCase)))
                 yield return path;
         }
@@ -611,40 +638,32 @@ public class FileIndex : IDisposable
                 var w = new FileSystemWatcher(root)
                 {
                     IncludeSubdirectories = true,
+                    InternalBufferSize = 64 * 1024, // the most that works everywhere; the default 8 KB overflows easily
                     NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName
                                  | NotifyFilters.Size | NotifyFilters.LastWrite,
                     EnableRaisingEvents = true
                 };
 
                 w.Created += (_, e) => TryAdd(e.FullPath);
-                w.Changed += (_, e) => { if (_index.ContainsKey(e.FullPath)) TryAdd(e.FullPath); };
-                w.Deleted += (_, e) =>
+                w.Changed += (_, e) => TryAdd(e.FullPath, onlyIfKnown: true);
+                w.Deleted += (_, e) => Change(store =>
                 {
-                    if (_index.TryGetValue(e.FullPath, out var existing))
-                    {
-                        if (existing.IsDirectory)
-                        {
-                            Remove(e.FullPath);
-                        }
-                        else if (_index.TryRemove(e.FullPath, out var removed) && !removed.IsCloudOnly && removed.Size > 0)
-                        {
-                            var cur = Path.GetDirectoryName(e.FullPath);
-                            while (cur is not null)
-                            {
-                                if (_index.TryGetValue(cur, out var folderEntry) && folderEntry.IsDirectory)
-                                    _index[cur] = folderEntry with { Size = Math.Max(0, folderEntry.Size - removed.Size) };
-                                cur = Path.GetDirectoryName(cur);
-                            }
-                        }
-                    }
-                };
+                    // A deleted tree raises one event per folder. What was inside is marked once,
+                    // the next time someone looks, not with a pass over the index for each of them.
+                    if (store.Find(e.FullPath) is >= 0 and var id) store.Remove(id);
+                    CompactIfWorthIt(store);
+                });
                 w.Renamed += (_, e) =>
                 {
-                    _index.TryRemove(e.OldFullPath, out var _unused2);
+                    Change(store =>
+                    {
+                        if (e.OldFullPath is not null && store.Find(e.OldFullPath) is >= 0 and var id)
+                            store.Rename(id, Path.GetFileName(e.FullPath.AsSpan()));
+                    });
                     TryAdd(e.FullPath);
                 };
 
-                w.Error += (_, e) => { }; // silently ignore watcher errors
+                w.Error += (_, _) => OnChangesMissed();
 
                 lock (_watchers) _watchers.Add(w);
             }
@@ -652,30 +671,70 @@ public class FileIndex : IDisposable
         }
     }
 
-    private void TryAdd(string path)
+    // So much changed at once that the OS dropped events, or the watcher broke off. What was
+    // missed is unknown, so the index is stale until the disk has been read again. Not at
+    // once, and not over and over: a big build or an unpacking archive is likely still going on.
+    internal void OnChangesMissed()
+    {
+        Interlocked.Increment(ref _missed);
+        _isStale = true;
+        if (Interlocked.Exchange(ref _catchUpPlanned, 1) == 1) return;
+        var token = _disposed.Token;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var sinceScan = DateTime.UtcNow - ScannedAtUtc;
+                var wait = sinceScan < CatchUpInterval ? CatchUpInterval - sinceScan : TimeSpan.Zero;
+                await Task.Delay(wait > CatchUpDelay ? wait : CatchUpDelay, token);
+                Interlocked.Exchange(ref _catchUpPlanned, 0); // events missed from here on need another round
+                if (_isStale) await RefreshAsync(token);
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } // stays stale
+            finally { Interlocked.Exchange(ref _catchUpPlanned, 0); }
+        });
+    }
+
+    private void TryAdd(string path, bool onlyIfKnown = false)
     {
         try
         {
             FileSystemInfo info = Directory.Exists(path) ? new DirectoryInfo(path) : new FileInfo(path);
-            TryAdd(info);
+            if (!info.Exists) return;
+
+            var entry = IndexEntry.From(info);
+            Change(store =>
+            {
+                var known = store.Find(path);
+                if (onlyIfKnown && known < 0) return;
+                var before = known < 0 ? 0 : IndexStore.BytesOnDisk(store[known]);
+
+                var flags = (entry.IsDirectory ? IndexStore.EntryFlags.Directory : 0) | (entry.IsCloudOnly ? IndexStore.EntryFlags.CloudOnly : 0);
+                var modified = info.LastWriteTimeUtc.Ticks;
+                int id;
+                if (known >= 0 && store[known].Parent < 0)
+                    id = store.Put(-1, path, 0, modified, flags, _generation);
+                else
+                {
+                    var parent = FolderFor(store, Path.GetDirectoryName(path));
+                    if (parent < 0) return;
+                    id = store.Put(parent, Path.GetFileName(path.AsSpan()), entry.Size, modified, flags, _generation);
+                }
+                store.AddToFolders(id, IndexStore.BytesOnDisk(store[id]) - before);
+            });
         }
         catch { /* vanished or inaccessible between the event and now */ }
     }
 
-    private void TryAdd(FileSystemInfo info)
+    /// <summary>The entry of a folder, added first if the event for its creation hasn't come yet. -1 outside the roots.</summary>
+    private int FolderFor(IndexStore store, string? path)
     {
-        try
-        {
-            if (!info.Exists) return;
-
-            var entry = IndexEntry.From(info) with { Generation = _generation };
-            // A folder's own timestamp changes when its contents do; keep the rolled-up size.
-            if (entry.IsDirectory && _index.TryGetValue(info.FullName, out var old))
-                entry = entry with { Size = old.Size };
-            _index[info.FullName] = entry;
-        }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
+        if (path is null || !store.IsUnderRoot(path)) return -1;
+        if (store.Find(path) is >= 0 and var id) return id;
+        var parent = FolderFor(store, Path.GetDirectoryName(path));
+        return parent < 0 ? -1
+            : store.Put(parent, Path.GetFileName(path.AsSpan()), 0, Directory.GetLastWriteTimeUtc(path).Ticks, IndexStore.EntryFlags.Directory, _generation);
     }
 
     private void StopWatchers()
@@ -689,15 +748,15 @@ public class FileIndex : IDisposable
 
     public void Dispose()
     {
+        _disposed.Cancel();
         try { _refreshCts?.Cancel(); }
         catch (ObjectDisposedException) { }
         StopWatchers();
     }
 }
 
-// Kept small on purpose: a whole-disk scan holds millions of these. The name
-// isn't stored, it is the tail of the dictionary key (the full path).
-internal readonly record struct IndexEntry(bool IsDirectory, long Size, DateTime Modified, bool IsCloudOnly = false, byte Generation = 0)
+/// <summary>An entry's metadata as handed out; how it is kept is <see cref="IndexStore"/>'s business.</summary>
+internal readonly record struct IndexEntry(bool IsDirectory, long Size, DateTime Modified, bool IsCloudOnly = false)
 {
     // Not in the FileAttributes enum: set on OneDrive/iCloud placeholders whose
     // contents live only online. Their Length is the logical size, but they
@@ -709,9 +768,10 @@ internal readonly record struct IndexEntry(bool IsDirectory, long Size, DateTime
         if (info is not FileInfo file)
             return new IndexEntry(true, 0, info.LastWriteTime);
 
-        var cloudOnly = (file.Attributes & (RecallOnDataAccess | FileAttributes.Offline)) != 0;
-        return new IndexEntry(false, file.Length, file.LastWriteTime, cloudOnly);
+        return new IndexEntry(false, file.Length, file.LastWriteTime, IsOnlineOnly(file.Attributes));
     }
+
+    public static bool IsOnlineOnly(FileAttributes attributes) => (attributes & (RecallOnDataAccess | FileAttributes.Offline)) != 0;
 }
 
 /// <param name="Size">File length in bytes; for directories, the total of everything beneath it.</param>
