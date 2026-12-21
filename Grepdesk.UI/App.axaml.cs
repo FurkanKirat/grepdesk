@@ -13,6 +13,7 @@ public class App : Application
     // Set by Program.Main before Avalonia starts.
     internal static AppCommand StartupCommand { get; set; } = new(CommandKind.OpenSearch, []);
     internal static SingleInstanceHost? Host { get; set; }
+    internal static CommandDispatcher? Commands { get; private set; }
 
     public override void Initialize() => AvaloniaXamlLoader.Load(this);
 
@@ -33,7 +34,8 @@ public class App : Application
             // job windows, or multiple browser windows); CommandDispatcher shuts
             // the app down once the last tracked window closes.
             desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
-            new CommandDispatcher(desktop, Host).Start(StartupCommand);
+            Commands = new CommandDispatcher(desktop, Host);
+            Commands.Start(StartupCommand);
         }
 
         base.OnFrameworkInitializationCompleted();

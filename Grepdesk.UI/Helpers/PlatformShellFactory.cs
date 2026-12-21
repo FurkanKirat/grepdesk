@@ -109,6 +109,14 @@ public static class PlatformShellFactory
         null;
 #endif
 
+    /// <summary>A system-wide keyboard shortcut; null where not supported.</summary>
+    public static IGlobalHotkey? CreateGlobalHotkey() =>
+#if PLATFORM_WINDOWS
+        new WindowsGlobalHotkey();
+#else
+        null;
+#endif
+
     public static ISystemInfoProvider CreateSystemInfoProvider() =>
 #if PLATFORM_WINDOWS
         new WindowsSystemInfoProvider();

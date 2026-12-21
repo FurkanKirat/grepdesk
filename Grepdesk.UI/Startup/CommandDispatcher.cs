@@ -8,7 +8,9 @@ namespace Grepdesk.UI.Startup;
 /// Owns the primary process's command stream and open windows. Accepts both
 /// the initial launch command and commands forwarded by subsequent launches
 /// over <see cref="SingleInstanceHost"/>, and shuts the application down when
-/// the last window closes and no job batches are pending.
+/// the last window closes and no job batches are pending. In background mode
+/// (<see cref="BackgroundMode"/>) the last main window is hidden instead, which
+/// keeps its index in memory and up to date, and only Exit ends the process.
 /// </summary>
 internal sealed class CommandDispatcher
 {
@@ -17,13 +19,17 @@ internal sealed class CommandDispatcher
     private readonly JobDispatcher _jobs;
     private readonly HashSet<Window> _openWindows = [];
     private readonly List<MainWindow> _mainWindows = [];
+    private readonly BackgroundMode _background;
     private bool _reportedPreviousCrashes;
+    private bool _exiting;
 
     public CommandDispatcher(IClassicDesktopStyleApplicationLifetime desktop, SingleInstanceHost? host)
     {
         _desktop = desktop;
         _host = host;
         _jobs = new JobDispatcher(TrackAndShow, HandleCopyPath);
+        _background = new BackgroundMode(OpenOrFocus, OpenSearch, Exit);
+        desktop.Exit += (_, _) => _background.Dispose();
     }
 
     private void HandleCopyPath(IReadOnlyList<string> paths)
@@ -41,6 +47,7 @@ internal sealed class CommandDispatcher
 
     public void Start(AppCommand first)
     {
+        _background.Apply();
         Dispatch(first, fromIpc: false);
 
         if (_host is not null)
@@ -57,6 +64,12 @@ internal sealed class CommandDispatcher
     {
         if (fromIpc)
             SessionTrail.Note($"ipc command: {command.Kind}, {command.Paths.Count} path(s)");
+
+        if (command.Kind == CommandKind.Exit)
+        {
+            Exit();
+            return;
+        }
 
         if (command.IsJob)
         {
@@ -87,9 +100,59 @@ internal sealed class CommandDispatcher
         OpenMainWindow(null);
     }
 
+    /// <summary>
+    /// The background settings or the language changed. Returns whether the shortcut could be registered.
+    /// </summary>
+    public bool ApplyBackgroundMode()
+    {
+        _background.Apply();
+        // Nothing would ever bring a hidden window back once the tray icon is gone.
+        if (!BackgroundMode.IsEnabled)
+            foreach (var hidden in _mainWindows.Where(w => !w.IsVisible).ToList())
+                hidden.Close();
+        return _background.HotkeyWorks;
+    }
+
+    public bool HotkeyWorks => _background.HotkeyWorks;
+
+    private void OpenOrFocus()
+    {
+        if (_mainWindows.LastOrDefault() is { } window) RestoreAndFocus(window);
+        else OpenMainWindow(null);
+    }
+
+    private void OpenSearch()
+    {
+        OpenOrFocus();
+        _mainWindows[^1].ShowNameSearch();
+    }
+
+    /// <summary>
+    /// Closes every window and quits. A viewer may still ask about unsaved changes, and
+    /// running jobs are left to finish; the process ends when the last of them is gone.
+    /// </summary>
+    private void Exit()
+    {
+        _exiting = true;
+        foreach (var window in _openWindows.Where(w => w is not Jobs.JobWindow).ToList())
+            window.Close();
+        ShutdownIfIdle();
+    }
+
+    private void OnMainWindowClosing(object? sender, WindowClosingEventArgs e)
+    {
+        if (sender is not MainWindow window || _exiting || !BackgroundMode.IsEnabled
+            || e.CloseReason != WindowCloseReason.WindowClosing || _mainWindows.Count > 1 || !window.IsVisible)
+            return;
+        e.Cancel = true;
+        window.Hide();
+        SessionTrail.Note($"main window hidden to tray");
+    }
+
     private void OpenMainWindow(string? startFolder)
     {
         var window = new MainWindow(startFolder);
+        window.Closing += OnMainWindowClosing;
         _mainWindows.Add(window);
         _desktop.MainWindow ??= window;
         ReportPreviousCrashesOnce(window);
@@ -139,7 +202,7 @@ internal sealed class CommandDispatcher
 
     private void ShutdownIfIdle()
     {
-        if (_openWindows.Count > 0 || _jobs.HasPending)
+        if (_openWindows.Count > 0 || _jobs.HasPending || (BackgroundMode.IsEnabled && !_exiting))
             return;
 
         if (_host is not null)

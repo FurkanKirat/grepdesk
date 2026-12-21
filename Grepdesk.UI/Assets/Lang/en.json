@@ -993,5 +993,20 @@
   "DevScanningLocalProjects": "Scanning for non-Git local projects...",
   "DevLocalProjectsFound": "{0:N0} local projects found",
   "DevNoGitBadge": "No Git",
-  "DevSortOldest": "Oldest First"
+  "DevSortOldest": "Oldest First",
+  "SearchSettingsHeader": "Search and background",
+  "RememberIndex": "Remember the search index",
+  "RememberIndexHint": "File names, sizes and dates of the last scan are saved on this PC, so search works right after a restart while the disk is checked again.",
+  "KeepInBackground": "Keep running in the background",
+  "KeepInBackgroundHint": "Closing the window leaves Grepdesk in the tray, with the search index in memory. Quit from the tray icon's menu.",
+  "SearchHotkey": "Search from anywhere:",
+  "SearchHotkeyTaken": "Another program already uses this shortcut. Pick a different one.",
+  "TrayOpen": "Open Grepdesk",
+  "TraySearch": "Search files",
+  "TrayExit": "Exit",
+  "IndexLoading": "Loading the saved index…",
+  "IndexStaleSuffix": " · saved {0:g}, checking for changes…",
+  "BrowseUndoTrash": "Restored {0:N0} item(s) from the Recycle Bin",
+  "BrowseUndoMove": "Moved {0:N0} item(s) back",
+  "BrowseUndoOthers": "({0:N0} other item(s) were put back.)"
 }
