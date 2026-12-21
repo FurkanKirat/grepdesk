@@ -173,7 +173,7 @@ public class UndoMoveAndTrashTests
         Assert.Equal("moved", File.ReadAllText(a.Destination));
     }
 
-    [Fact]
+    [WindowsFact] // elsewhere every path has the same root
     public async Task A_move_from_another_drive_is_handed_back_as_a_transfer()
     {
         using var other = OtherDrive.CreateTempDir();

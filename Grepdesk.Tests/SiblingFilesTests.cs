@@ -25,12 +25,14 @@ public class SiblingFilesTests
         using var dir = new TempDir();
         var a = dir.WriteFile("a.txt", "x");
         Directory.CreateDirectory(Path.Combine(dir.Path, "b-folder"));
-        var hidden = dir.WriteFile("c-hidden.txt", "x");
-        File.SetAttributes(hidden, FileAttributes.Hidden);
+        // Hidden by attribute on Windows, by a leading dot elsewhere.
+        var hidden = dir.WriteFile(OperatingSystem.IsWindows() ? "c-hidden.txt" : ".c-hidden.txt", "x");
+        if (OperatingSystem.IsWindows()) File.SetAttributes(hidden, FileAttributes.Hidden);
         var d = dir.WriteFile("d.txt", "x");
 
         Assert.Equal(d, SiblingFiles.Neighbor(a, +1));
         Assert.Equal(a, SiblingFiles.Neighbor(d, -1));
+        Assert.Null(SiblingFiles.Neighbor(a, -1));
     }
 
     [Fact]

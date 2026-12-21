@@ -77,16 +77,25 @@ public sealed class SingleInstanceHost : IDisposable
 
     public void StartListening() => _listener = Task.Run(() => ListenAsync(_cts.Token));
 
+    private NamedPipeServerStream CreateServer() => new(_pipeName, PipeDirection.InOut,
+        NamedPipeServerStream.MaxAllowedServerInstances, PipeTransmissionMode.Byte,
+        PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+
     private async Task ListenAsync(CancellationToken ct)
     {
+        NamedPipeServerStream? next = null;
         while (!ct.IsCancellationRequested)
         {
+            NamedPipeServerStream? server = null;
             try
             {
-                await using var server = new NamedPipeServerStream(_pipeName, PipeDirection.InOut,
-                    NamedPipeServerStream.MaxAllowedServerInstances, PipeTransmissionMode.Byte,
-                    PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+                server = next ?? CreateServer();
+                next = null;
                 await server.WaitForConnectionAsync(ct);
+
+                // Opened before this one closes: on Unix the last instance takes the listening
+                // socket with it, and a client already queued on it would lose its command.
+                next = CreateServer();
 
                 using var reader = new StreamReader(server, Encoding.UTF8, leaveOpen: true);
                 var line = await reader.ReadLineAsync(ct);
@@ -110,7 +119,12 @@ public sealed class SingleInstanceHost : IDisposable
             {
                 // A client that vanished mid-message; keep serving the others.
             }
+            finally
+            {
+                if (server is not null) await server.DisposeAsync();
+            }
         }
+        if (next is not null) await next.DisposeAsync();
     }
 
     /// <summary>
