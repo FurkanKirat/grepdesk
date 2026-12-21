@@ -101,9 +101,9 @@ public sealed record FileKind(string Label, FileCategory Category, IBrush Foregr
         return map;
     }
 
-    public static FileCategory CategoryOf(SearchResult result) =>
-        result.IsDirectory ? FileCategory.Folder
-        : ByExtension.TryGetValue(Path.GetExtension(result.FileName), out var t) ? t.Category
+    public static FileCategory CategoryOf(ReadOnlySpan<char> name, bool isDirectory) =>
+        isDirectory ? FileCategory.Folder
+        : ByExtension.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(Path.GetExtension(name), out var t) ? t.Category
         : FileCategory.Other;
 
     public static FileKind For(SearchResult result)
@@ -139,15 +139,15 @@ public sealed record ResultFilter(FileCategory Category = FileCategory.All, long
 
     public bool IsEmpty => Category == FileCategory.All && MinSize == 0 && ModifiedWithin is null;
 
-    public Func<SearchResult, bool> ToPredicate()
+    public IndexRowFilter ToPredicate()
     {
         var category = Category;
         var minSize = MinSize;
-        var since = ModifiedWithin is { } window ? DateTime.Now - window : DateTime.MinValue;
+        var since = ModifiedWithin is { } window ? DateTime.UtcNow - window : DateTime.MinValue;
 
-        return r => r.Size >= minSize
-                    && r.Modified >= since
-                    && (category == FileCategory.All || FileKind.CategoryOf(r) == category);
+        return (in IndexRow r) => r.Size >= minSize
+                    && r.ModifiedUtc >= since
+                    && (category == FileCategory.All || FileKind.CategoryOf(r.Name, r.IsDirectory) == category);
     }
 }
 
@@ -160,7 +160,7 @@ public static class ResultOrdering
     public static Comparison<SearchResult> For(SortMode mode) => mode switch
     {
         SortMode.NameAsc => ByName,
-        SortMode.NameDesc => (a, b) => ByName(b, a),
+        SortMode.NameDesc => (a, b) => Then(Culture.Compare(b.FileName, a.FileName, CompareOptions.IgnoreCase), a, b),
         SortMode.SizeDesc => (a, b) => Then(b.Size.CompareTo(a.Size), a, b),
         SortMode.SizeAsc => (a, b) => Then(a.Size.CompareTo(b.Size), a, b),
         SortMode.DateDesc => (a, b) => Then(b.Modified.CompareTo(a.Modified), a, b),
@@ -174,35 +174,17 @@ public static class ResultOrdering
         return (a, b) => compare(a.Result, b.Result);
     }
 
-    /// <summary>
-    /// The first <paramref name="count"/> results in sorted order, without
-    /// sorting the whole list: a bounded heap keeps this fast even when a
-    /// short query matches millions of indexed entries.
-    /// </summary>
-    public static List<SearchResult> TakeSorted(List<SearchResult> all, int count, Comparison<SearchResult> compare, CancellationToken ct)
+    /// <summary>The same orders as <see cref="For"/>, up to the path, for matches still in the index.</summary>
+    public static IndexRowComparison ForRows(SortMode mode) => mode switch
     {
-        if (all.Count <= count)
-        {
-            var copy = new List<SearchResult>(all);
-            copy.Sort(compare);
-            return copy;
-        }
-
-        // Max-heap of the best `count` seen so far: the root is the worst kept item.
-        var heap = new PriorityQueue<SearchResult, SearchResult>(count, Comparer<SearchResult>.Create((a, b) => compare(b, a)));
-        for (var i = 0; i < all.Count; i++)
-        {
-            if ((i & 0xFFFF) == 0) ct.ThrowIfCancellationRequested();
-
-            var r = all[i];
-            if (heap.Count < count) heap.Enqueue(r, r);
-            else if (compare(r, heap.Peek()) < 0) heap.EnqueueDequeue(r, r);
-        }
-
-        var top = heap.UnorderedItems.Select(x => x.Element).ToList();
-        top.Sort(compare);
-        return top;
-    }
+        SortMode.NameAsc => (in IndexRow a, in IndexRow b) => Culture.Compare(a.Name, b.Name, CompareOptions.IgnoreCase),
+        SortMode.NameDesc => (in IndexRow a, in IndexRow b) => Culture.Compare(b.Name, a.Name, CompareOptions.IgnoreCase),
+        SortMode.SizeDesc => (in IndexRow a, in IndexRow b) => b.Size.CompareTo(a.Size),
+        SortMode.SizeAsc => (in IndexRow a, in IndexRow b) => a.Size.CompareTo(b.Size),
+        SortMode.DateDesc => (in IndexRow a, in IndexRow b) => b.ModifiedUtc.CompareTo(a.ModifiedUtc),
+        SortMode.DateAsc => (in IndexRow a, in IndexRow b) => a.ModifiedUtc.CompareTo(b.ModifiedUtc),
+        _ => throw new ArgumentOutOfRangeException(nameof(mode))
+    };
 
     private static int ByName(SearchResult a, SearchResult b) =>
         Then(Culture.Compare(a.FileName, b.FileName, CompareOptions.IgnoreCase), a, b);

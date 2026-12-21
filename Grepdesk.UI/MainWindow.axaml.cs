@@ -52,7 +52,7 @@ public partial class MainWindow : Window
     private string? _searchScopeFolder; // sub-folder filter when searching inside an already-built index
     private bool _scopeChosen;
     private bool _nameScopeExplicit;
-    private List<SearchResult> _allMatches = []; // every match for the last query (after filters), unsorted
+    private IndexMatches _allMatches = IndexMatches.None; // every match for the last query (after filters), unsorted
     private ResultFilter _filter = new();
     private bool _saveIndex; // the scope was picked on this page, so it is worth keeping for the next start
     private Task<bool>? _indexRestore; // the saved index, loaded once, the first time search needs it
@@ -309,7 +309,11 @@ public partial class MainWindow : Window
                 if (_index.Count > 0 && !_index.IsIndexing && !_index.IsStale) SaveIndex();
                 return;
             }
-            try { File.Delete(IndexSnapshotPath); }
+            try
+            {
+                File.Delete(IndexSnapshotPath);
+                File.Delete(IndexSnapshotPath + ".tmp"); // left behind if the app ended while saving
+            }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { ErrorLog.Write(ex, "Deleting the saved index"); }
         };
 
@@ -1039,7 +1043,7 @@ public partial class MainWindow : Window
 
     private void ClearNameResults()
     {
-        _allMatches = [];
+        _allMatches = IndexMatches.None;
         _results.Clear();
         UpdateShowMoreButton();
     }
@@ -1068,12 +1072,8 @@ public partial class MainWindow : Window
         var scopeFolder = _searchScopeFolder;
         var (all, firstPage) = await Task.Run(() =>
         {
-            var matches = scopeFolder is not null
-                ? _index.SearchUnder(scopeFolder, query, token)
-                : _index.Search(query, token);
-            if (!filter.IsEmpty)
-                matches = matches.Where(filter.ToPredicate()).ToList();
-            return (matches, ResultOrdering.TakeSorted(matches, PageSize, ResultOrdering.For(sortMode), token));
+            var matches = _index.Find(query, scopeFolder, filter.IsEmpty ? null : filter.ToPredicate(), token);
+            return (matches, TakeSorted(matches, PageSize, sortMode, token));
         }, token);
         if (token.IsCancellationRequested) return;
 
@@ -1083,6 +1083,9 @@ public partial class MainWindow : Window
 
         UpdateNameStatus(query);
     }
+
+    private static List<SearchResult> TakeSorted(IndexMatches matches, int count, SortMode sort, CancellationToken ct) =>
+        matches.Take(count, ResultOrdering.ForRows(sort), ResultOrdering.For(sort), ct);
 
     private ResultItem NameItem(SearchResult r) => new(r, nameHighlight: _lastQuery.Trim());
 
@@ -1110,7 +1113,7 @@ public partial class MainWindow : Window
         ShowMoreButton.Content = Loc.Get("ShowMore", Math.Min(PageSize, remaining));
     }
 
-    /// <summary>Appends the next page; the order is total, so the shown prefix never changes.</summary>
+    /// <summary>Appends the next page.</summary>
     private async Task ShowMoreAsync()
     {
         var token = _searchCts.Token;
@@ -1118,10 +1121,16 @@ public partial class MainWindow : Window
         var sortMode = Settings.Sort;
         var target = _results.Count + PageSize;
 
-        var page = await Task.Run(() => ResultOrdering.TakeSorted(all, target, ResultOrdering.For(sortMode), token), token);
+        var page = await Task.Run(() =>
+        {
+            all.DropRemoved();
+            return TakeSorted(all, target, sortMode, token);
+        }, token);
         if (token.IsCancellationRequested || all != _allMatches || sortMode != Settings.Sort) return;
 
-        foreach (var r in page.Skip(_results.Count))
+        // By path, not by position: files deleted or changed on disk since then have shifted the rest.
+        var shown = _results.Select(r => r.FullPath).ToHashSet(StringComparer.Ordinal);
+        foreach (var r in page.Where(r => !shown.Contains(r.FullPath)))
             _results.Add(NameItem(r));
 
         UpdateNameStatus(_lastQuery);
@@ -1138,7 +1147,7 @@ public partial class MainWindow : Window
 
         try
         {
-            var page = await Task.Run(() => ResultOrdering.TakeSorted(all, count, ResultOrdering.For(sortMode), token), token);
+            var page = await Task.Run(() => TakeSorted(all, count, sortMode, token), token);
             if (token.IsCancellationRequested || all != _allMatches || sortMode != Settings.Sort) return;
 
             _results.Clear();
@@ -1322,7 +1331,7 @@ public partial class MainWindow : Window
 
         // Drop it everywhere right away instead of waiting for the file watcher.
         _index.Remove(item.FullPath);
-        _allMatches.RemoveAll(r => string.Equals(r.FullPath, item.FullPath, StringComparison.OrdinalIgnoreCase));
+        _allMatches.DropRemoved();
         _results.Remove(item);
         foreach (var match in _contentResults.Where(r => r.FullPath == item.FullPath).ToList())
             _contentResults.Remove(match);
@@ -1369,7 +1378,7 @@ public partial class MainWindow : Window
             var gone = paths.ToHashSet(StringComparer.OrdinalIgnoreCase);
             foreach (var path in paths) DiskPage.Remove(path);
             BrowsePage.InvalidateFolderSizes(paths);
-            _allMatches.RemoveAll(r => gone.Contains(r.FullPath));
+            _allMatches.DropRemoved();
             foreach (var item in _results.Where(r => gone.Contains(r.FullPath)).ToList()) _results.Remove(item);
             UpdateShowMoreButton();
         };
@@ -1439,7 +1448,7 @@ public partial class MainWindow : Window
                 DiskPage.Remove(path);
             }
             BrowsePage.InvalidateFolderSizes(paths);
-            _allMatches.RemoveAll(r => gone.Contains(r.FullPath));
+            _allMatches.DropRemoved();
             foreach (var item in _results.Where(r => gone.Contains(r.FullPath)).ToList()) _results.Remove(item);
             foreach (var item in _contentResults.Where(r => gone.Contains(r.FullPath)).ToList()) _contentResults.Remove(item);
             UpdateShowMoreButton();
