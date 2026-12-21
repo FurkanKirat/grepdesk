@@ -191,6 +191,16 @@ public class WindowsShell : IPlatformShell
                 new IOException($"SHFileOperation failed (0x{code:X})"));
     }
 
+    public bool CanRestoreFromTrash => true;
+
+    public ShellActionResult RestoreFromTrash(string originalPath, DateTime trashedAtUtc)
+    {
+        using var user = System.Security.Principal.WindowsIdentity.GetCurrent();
+        if (user.User is not { } sid || Path.GetPathRoot(originalPath) is not { Length: > 0 } root)
+            return ShellActionResult.Failure(ShellActionStatus.Unsupported);
+        return new Core.Browse.RecycleBinFolder(Path.Combine(root, "$Recycle.Bin", sid.Value)).Restore(originalPath, trashedAtUtc);
+    }
+
     public long? GetTrashSize()
     {
         var info = new ShQueryRbInfo { cbSize = Marshal.SizeOf<ShQueryRbInfo>() };

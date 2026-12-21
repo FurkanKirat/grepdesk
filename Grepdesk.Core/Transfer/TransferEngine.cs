@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Collections.Concurrent;
 using System.Threading.Channels;
+using Grepdesk.Core.Browse;
 using Grepdesk.Core.Jobs;
 
 namespace Grepdesk.Core.Transfer;
@@ -21,8 +22,21 @@ public sealed class TransferEngine(IFileCopier copier)
 
     private sealed record FileWork(string Source, string Destination, long Length, DateTime LastWrite, bool Rename);
 
+    private readonly List<MovedItem> _placed = [];
+
+    /// <summary>
+    /// After a move, also a cancelled one: the sources that are now completely at the
+    /// destination, under their own name, where nothing was before. Those can be moved
+    /// back; items merged into an existing folder or renamed around a conflict can't.
+    /// </summary>
+    public IReadOnlyList<MovedItem> MovedItems =>
+        _placed.Where(m => !Exists(m.Source) && Exists(m.Destination)).ToList();
+
+    private static bool Exists(string path) => File.Exists(path) || Directory.Exists(path);
+
     public async Task RunAsync(IReadOnlyList<string> sources, string destinationDir, bool move, JobContext ctx, int workerCount)
     {
+        _placed.Clear();
         destinationDir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(destinationDir));
         var queue = Channel.CreateBounded<FileWork>(new BoundedChannelOptions(4096) { SingleWriter = true });
         var movedDirectories = new ConcurrentBag<string>();
@@ -72,6 +86,11 @@ public sealed class TransferEngine(IFileCopier copier)
             // Copy into the same folder: Explorer's "name - Copy" behaviour, as "name (2)".
             if (sameFolder)
                 target = ConflictPolicy.NextFreePath(target);
+
+            // Two sources with one name meet as a conflict later: neither can be told apart, so drop both.
+            if (move && Exists(source) && !Exists(target)
+                && _placed.RemoveAll(m => string.Equals(m.Destination, target, PathComparison)) == 0)
+                _placed.Add(new MovedItem(source, target));
 
             var rename = move && SameVolume(source, destinationDir);
 

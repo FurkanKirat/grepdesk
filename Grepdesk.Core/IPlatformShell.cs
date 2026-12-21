@@ -13,6 +13,15 @@ public interface IPlatformShell
     /// <summary>Moves a file or folder to the Recycle Bin / Trash, so the user can restore it.</summary>
     ShellActionResult MoveToTrash(string path);
 
+    /// <summary>True where <see cref="RestoreFromTrash"/> works.</summary>
+    bool CanRestoreFromTrash => false;
+
+    /// <summary>
+    /// Puts back an item trashed from <paramref name="originalPath"/> at or after <paramref name="trashedAtUtc"/>.
+    /// Never overwrites: fails if something has taken its place.
+    /// </summary>
+    ShellActionResult RestoreFromTrash(string originalPath, DateTime trashedAtUtc) => ShellActionResult.Failure(ShellActionStatus.Unsupported);
+
     /// <summary>Bytes currently in the Recycle Bin / Trash (all drives), or null if unknown.</summary>
     long? GetTrashSize();
 

@@ -34,6 +34,7 @@ public partial class BrowseView : UserControl
 
     private readonly NavigationHistory _history = new();
     private readonly UndoHistory _undo = new();
+    private readonly List<string> _expectedMoves = []; // destinations of move jobs this view started, for Ctrl+Z
     private readonly FolderTypeAhead _typeAhead = new();
     private readonly FolderBookmarks _bookmarks = new(Settings.FavoriteFolders, Settings.RecentFolders);
     private readonly IFileClipboard? _clipboard = PlatformShellFactory.CreateFileClipboard();
@@ -92,6 +93,7 @@ public partial class BrowseView : UserControl
     public BrowseView()
     {
         InitializeComponent();
+        JobSpecs.MoveFinished += OnMoveFinished;
 
         FileList.ItemsSource = _rows;
         FileList.ContainerPrepared += OnContainerPrepared;
@@ -798,6 +800,7 @@ public partial class BrowseView : UserControl
 
     internal void Cleanup()
     {
+        JobSpecs.MoveFinished -= OnMoveFinished;
         _watcher?.Dispose();
         _watcher = null;
         _reloadTimer.Stop();
@@ -1698,6 +1701,20 @@ public partial class BrowseView : UserControl
             SetMessage(() => $"{Loc.Get("JobStartFailed")}: {ex.Message}");
     }
 
+    private void ExpectMove(string destination) => _expectedMoves.Add(PathUtil.Normalize(destination));
+
+    /// <summary>
+    /// Move jobs run in their own window and may end long after they were started; only
+    /// then is it known what Ctrl+Z can move back.
+    /// </summary>
+    private void OnMoveFinished(string destination, IReadOnlyList<MovedItem> items) => Dispatcher.UIThread.Post(() =>
+    {
+        var index = _expectedMoves.FindIndex(d => PathUtil.Comparer.Equals(d, PathUtil.Normalize(destination)));
+        if (index < 0) return; // started from Explorer or another tab
+        _expectedMoves.RemoveAt(index);
+        if (items.Count > 0) _undo.Push(new MovedAction(items));
+    });
+
     private bool ClipboardHasFiles() => _clipboard?.GetFiles() is not null;
 
     private void PutOnClipboard(bool cut)
@@ -1739,6 +1756,7 @@ public partial class BrowseView : UserControl
             return;
         }
         SizeCache.Invalidate(destination);
+        if (_clipboard?.GetFiles() is { IsCut: true }) ExpectMove(destination);
         StartJob("--paste", [destination]);
     }
 
@@ -1819,6 +1837,7 @@ public partial class BrowseView : UserControl
                     ?? _rows.TakeWhile(r => r != first).LastOrDefault();
 
         var removed = new List<string>();
+        var trashedAt = DateTime.UtcNow;
         foreach (var row in selected)
         {
             var result = Shell.MoveToTrash(row.FullPath);
@@ -1830,6 +1849,7 @@ public partial class BrowseView : UserControl
             removed.Add(row.FullPath);
         }
         if (removed.Count == 0) return;
+        if (Shell.CanRestoreFromTrash) _undo.Push(new TrashedAction(removed, trashedAt, Shell));
 
         foreach (var path in removed) _bookmarks.Forget(path);
         SizeCache.InvalidateMany(removed);
@@ -1888,10 +1908,51 @@ public partial class BrowseView : UserControl
         }
     }
 
-    /// <summary>Ctrl+Z: takes back the last rename, new file, or new folder.</summary>
+    /// <summary>Items put back by an undo, and those on another drive, which go back as a job.</summary>
+    private void ShowRestored(UndoResult result)
+    {
+        SizeCache.InvalidateMany(result.Restored);
+        if (result.Action is MovedAction moved)
+        {
+            SizeCache.InvalidateMany(moved.Items.Select(i => i.Destination).ToList());
+            Removed?.Invoke(moved.Items.Where(i => result.Restored.Contains(i.Source)).Select(i => i.Destination).ToList());
+        }
+        foreach (var group in result.NeedsTransfer.GroupBy(i => Path.GetDirectoryName(i.Source)!, PathUtil.Comparer))
+        {
+            Directory.CreateDirectory(group.Key);
+            StartJob("--move-to", [.. group.Select(i => i.Destination), group.Key]);
+        }
+
+        if (result.Restored.Count > 0)
+        {
+            if (CurrentFolder is { } folder) SizeCache.Invalidate(folder);
+            _selectAfterLoad = result.Restored[0];
+            _ = ReloadAsync();
+        }
+    }
+
+    /// <summary>Ctrl+Z: takes back the last rename, new file, new folder, move or delete.</summary>
     private void UndoLast()
     {
-        var result = _undo.Undo();
+        UndoResult result;
+        try
+        {
+            result = _undo.Undo();
+            if (result.Action is TrashedAction or MovedAction) ShowRestored(result);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            SetMessage(() => $"{Loc.Get("BrowseUndoFailed")}: {ex.Message}");
+            return;
+        }
+        if (result is { Outcome: UndoOutcome.Done, Action: TrashedAction or MovedAction })
+        {
+            var restored = result.Restored.Count;
+            if (restored == 0) return; // all of it goes back in a job window of its own
+            var key = result.Action is TrashedAction ? "BrowseUndoTrash" : "BrowseUndoMove";
+            SetMessage(() => Loc.Get(key, restored));
+            return;
+        }
         switch (result.Outcome)
         {
             case UndoOutcome.NothingToUndo:
@@ -1940,7 +2001,8 @@ public partial class BrowseView : UserControl
                     UndoBlock.NotEmpty => "BrowseUndoNotEmpty",
                     _ => "BrowseUndoMissing",
                 };
-                SetMessage(() => Loc.Get(key, target));
+                var others = result.Restored.Count;
+                SetMessage(() => Loc.Get(key, target) + (others > 0 ? " " + Loc.Get("BrowseUndoOthers", others) : ""));
                 return;
             default:
                 var error = result.Error?.Message ?? "";

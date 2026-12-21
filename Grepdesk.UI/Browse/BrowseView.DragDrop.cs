@@ -176,6 +176,7 @@ public partial class BrowseView
         SessionTrail.Note($"Dropped {sources.Count} item(s) into {folder} ({effect})");
         SizeCache.InvalidateMany(sources);
         SizeCache.Invalidate(folder);
+        if (effect == DragDropEffects.Move) ExpectMove(folder);
         StartJob(effect == DragDropEffects.Move ? "--move-to" : "--copy-to", [.. sources, folder]);
     }
 
